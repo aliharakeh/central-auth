@@ -1,0 +1,8 @@
+{{define "body"}}
+<section><p>Apps are defined in the configuration file, because each one also needs an NGINX site.</p>
+<div class="table" role="region" aria-label="Protected apps" tabindex="0"><table>
+<thead><tr><th scope="col">App</th><th scope="col">Key</th><th scope="col">Host</th><th scope="col">Runs at</th><th scope="col">Path rules</th></tr></thead>
+<tbody>{{range .Data}}<tr><th scope="row">{{.Name}}</th><td data-label="Key">{{.Key}}</td><td data-label="Host">{{.Host}}</td><td data-label="Runs at">{{.Upstream}}</td>
+<td data-label="Path rules">{{range .Rules}}{{.Path}} needs {{join .Roles}}. {{else}}none{{end}}</td></tr>{{end}}</tbody>
+</table></div></section>
+{{end}}

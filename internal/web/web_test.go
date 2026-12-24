@@ -1,0 +1,462 @@
+package web
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"central-auth/internal/config"
+	"central-auth/internal/password"
+	"central-auth/internal/store"
+)
+
+const goodPassword = "violet tractor lemon sky"
+
+type env struct {
+	t   *testing.T
+	s   *Server
+	st  *store.Store
+	now time.Time
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	t.Parallel()
+	cfg := &config.Config{AuthHost: "auth.example.com", Database: "x", PublicListen: "127.0.0.1:1", VerifyListen: "127.0.0.1:2",
+		Apps: []config.App{{Key: "one", Host: "one.example.com", Upstream: "http://127.0.0.1:81"},
+			{Key: "two", Host: "two.example.com", Upstream: "http://127.0.0.1:82"}}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"), cfg.Idle(), cfg.Max())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e := &env{t: t, st: st, now: time.Now()}
+	st.Now = func() time.Time { return e.now }
+	if err := st.Seed([]string{"one", "two"}); err != nil {
+		t.Fatal(err)
+	}
+	if e.s, err = New(cfg, st); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) user(name string, admin bool, roles ...string) *store.User {
+	e.t.Helper()
+	hash, _ := password.Hash(context.Background(), goodPassword)
+	id, err := e.st.CreateUser(name, hash, admin, time.Hour)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.st.SetPassword(id, hash, 0)
+	e.grant(id, roles...)
+	u, _ := e.st.UserByID(id)
+	return u
+}
+
+func (e *env) grant(id int64, roles ...string) {
+	all, _ := e.st.Roles()
+	var ids []int64
+	for _, r := range all {
+		for _, want := range roles {
+			if roleLabel(r) == want {
+				ids = append(ids, r.ID)
+			}
+		}
+	}
+	if len(ids) != len(roles) {
+		e.t.Fatal("unknown role in", roles)
+	}
+	e.st.SetUserRoles(id, ids)
+}
+
+// browser keeps cookies per host and behaves like a browser behind NGINX.
+type browser struct {
+	*env
+	ip   string
+	jars map[string]map[string]string
+}
+
+func (e *env) browser() *browser {
+	return &browser{e, "203.0.113.5", map[string]map[string]string{}}
+}
+
+type response struct {
+	*http.Response
+	body string
+	loc  string
+}
+
+func (b *browser) send(h http.Handler, method, rawURL string, form url.Values, hdr map[string]string) response {
+	b.t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, rawURL, strings.NewReader(form.Encode()))
+	r.Header.Set("X-Real-IP", b.ip)
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "https://"+u.Host)
+	}
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	for k, v := range b.jars[u.Host] {
+		r.AddCookie(&http.Cookie{Name: k, Value: v})
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	res := w.Result()
+	for _, c := range res.Cookies() {
+		if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Domain != "" || c.Path != "/" {
+			b.t.Errorf("weak cookie: %v", c)
+		}
+		if b.jars[u.Host] == nil {
+			b.jars[u.Host] = map[string]string{}
+		}
+		if c.MaxAge < 0 {
+			delete(b.jars[u.Host], c.Name)
+		} else {
+			b.jars[u.Host][c.Name] = c.Value
+		}
+	}
+	body, _ := io.ReadAll(res.Body)
+	loc := res.Header.Get("Location")
+	if strings.HasPrefix(loc, "/") {
+		loc = "https://" + u.Host + loc
+	}
+	return response{res, string(body), loc}
+}
+
+func (b *browser) get(u string) response {
+	b.t.Helper()
+	return b.send(b.s.Public(), "GET", u, nil, nil)
+}
+func (b *browser) post(u string, kv ...string) response {
+	b.t.Helper()
+	f := url.Values{}
+	for i := 0; i < len(kv); i += 2 {
+		f.Add(kv[i], kv[i+1])
+	}
+	return b.send(b.s.Public(), "POST", u, f, nil)
+}
+
+const auth = "https://auth.example.com"
+
+func (b *browser) login(name, pw string) response {
+	b.t.Helper()
+	return b.post(auth+"/login", "username", name, "password", pw)
+}
+
+// check is NGINX's auth_request.
+func (b *browser) check(app string, hdr map[string]string) response {
+	b.t.Helper()
+	h := map[string]string{"X-Auth-App": app, "X-Original-Method": "GET"}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	return b.send(b.s.Verify(), "GET", "https://"+app+".example.com/verify", nil, h)
+}
+
+// open visits an app page and follows redirects until it stops.
+func (b *browser) open(app, path string) (response, string) {
+	b.t.Helper()
+	if b.check(app, nil).StatusCode == 200 {
+		return response{}, path
+	}
+	r := b.send(b.s.Public(), "GET", "https://"+app+".example.com/.auth/start", nil,
+		map[string]string{"X-Original-URI": path, "Sec-Fetch-Mode": "navigate"})
+	last := ""
+	for range 6 {
+		if r.loc == "" || !strings.Contains(r.loc, "/.auth/") && !strings.HasPrefix(r.loc, auth) {
+			return r, r.loc
+		}
+		last = r.loc
+		r = b.get(r.loc)
+	}
+	return r, last
+}
+
+func want(t *testing.T, what string, got, exp any) {
+	t.Helper()
+	if got != exp {
+		t.Errorf("%s: got %v, want %v", what, got, exp)
+	}
+}
+
+func TestLoginOnceForAllApps(t *testing.T) {
+	e := setup(t)
+	e.user("lina", false, "staff", "one:editor", "two:manager")
+	b := e.browser()
+	want(t, "anonymous", b.check("one", nil).StatusCode, 401)
+
+	r, _ := b.open("one", "/docs?a=1&b=2")
+	want(t, "login form", r.StatusCode, 200)
+	form := url.Values{"username": {"Lina"}, "password": {goodPassword}}
+	for _, m := range regexp.MustCompile(`type="hidden" name="(\w+)" value="([^"]*)"`).FindAllStringSubmatch(r.body, -1) {
+		form.Set(m[1], strings.ReplaceAll(m[2], "&amp;", "&"))
+	}
+	r = b.send(e.s.Public(), "POST", auth+"/login", form, nil)
+	r = b.get(r.loc) // authorize
+	callback := r.loc
+	r = b.get(callback)
+	want(t, "returns to the page", r.loc, "https://one.example.com/docs?a=1&b=2")
+
+	v := b.check("one", nil)
+	want(t, "session", v.StatusCode, 200)
+	want(t, "user", v.Header.Get("X-Auth-User"), "lina")
+	want(t, "general roles", v.Header.Get("X-Auth-General-Roles"), "staff")
+	want(t, "app roles", v.Header.Get("X-Auth-App-Roles"), "editor")
+
+	want(t, "code replay", b.get(callback).StatusCode, 400)
+	_, at := b.open("two", "/x")
+	want(t, "second app without a form", at, "https://two.example.com/x")
+	want(t, "roles of second app", b.check("two", nil).Header.Get("X-Auth-App-Roles"), "manager")
+
+	// A cookie stolen by one app is useless elsewhere.
+	thief := e.browser()
+	stolen := b.jars["one.example.com"]
+	thief.jars["two.example.com"], thief.jars["auth.example.com"] = stolen, stolen
+	want(t, "app cookie in other app", thief.check("two", nil).StatusCode, 401)
+	want(t, "app cookie at login service", thief.get(auth+"/account").loc, auth+"/login")
+
+	b.post("https://one.example.com/.auth/logout")
+	want(t, "other app after logout", b.check("two", nil).StatusCode, 401)
+	want(t, "service after logout", b.get(auth+"/account").loc, auth+"/login")
+}
+
+func TestStolenCodeNeedsSameBrowser(t *testing.T) {
+	e := setup(t)
+	e.user("sara", false, "staff")
+	b, victim := e.browser(), e.browser()
+	b.login("sara", goodPassword)
+	r := b.send(e.s.Public(), "GET", "https://one.example.com/.auth/start", nil, map[string]string{"Sec-Fetch-Mode": "navigate"})
+	cb := b.get(r.loc).loc
+	want(t, "code in another browser", victim.get(cb).StatusCode, 400)
+}
+
+func TestRolesDecideAccessImmediately(t *testing.T) {
+	e := setup(t)
+	u := e.user("omar", false, "one:editor")
+	b := e.browser()
+	b.login("omar", goodPassword)
+	b.open("one", "/")
+	want(t, "own app", b.check("one", nil).StatusCode, 200)
+	r, _ := b.open("two", "/")
+	want(t, "other app", r.StatusCode, 403)
+
+	want(t, "rule not met", b.check("one", map[string]string{"X-Auth-Require": "manager,admin"}).StatusCode, 403)
+	want(t, "rule met", b.check("one", map[string]string{"X-Auth-Require": "manager,editor"}).StatusCode, 200)
+
+	e.grant(u.ID, "two:viewer")
+	want(t, "role removed", b.check("one", nil).StatusCode, 403)
+	e.grant(u.ID, "staff")
+	want(t, "general role", b.check("one", nil).StatusCode, 200)
+	other := e.user("zoe", true)
+	if err := e.st.Disable(u.ID); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "disabled", b.check("one", nil).StatusCode, 401)
+	e.st.Enable(u.ID)
+	want(t, "sessions stay ended after enabling", b.check("one", nil).StatusCode, 401)
+	_ = other
+}
+
+func TestAppsAreProtectedFromForgedRequests(t *testing.T) {
+	e := setup(t)
+	e.user("sara", false, "staff")
+	b := e.browser()
+	b.login("sara", goodPassword)
+	b.open("one", "/")
+	for _, c := range []struct {
+		name string
+		hdr  map[string]string
+		code int
+	}{
+		{"own form", map[string]string{"X-Original-Method": "POST", "Origin": "https://one.example.com"}, 200},
+		{"sibling site", map[string]string{"X-Original-Method": "POST", "Origin": "https://two.example.com"}, 403},
+		{"opaque origin", map[string]string{"X-Original-Method": "DELETE", "Origin": "null"}, 403},
+		{"same-site fetch", map[string]string{"X-Original-Method": "POST", "Sec-Fetch-Site": "same-site"}, 403},
+		{"websocket from sibling", map[string]string{"X-Original-Upgrade": "websocket", "Origin": "https://two.example.com"}, 403},
+		{"unknown app", map[string]string{"X-Auth-App": "nope"}, 403},
+		{"link from elsewhere", map[string]string{"Sec-Fetch-Site": "cross-site"}, 200},
+	} {
+		want(t, c.name, b.check("one", c.hdr).StatusCode, c.code)
+	}
+}
+
+func TestLoginRejections(t *testing.T) {
+	e := setup(t)
+	u := e.user("sara", false)
+	b := e.browser()
+	wrong, unknown := b.login("sara", "wrong"), b.login("nobody", "wrong")
+	want(t, "wrong password", wrong.StatusCode, 401)
+	want(t, "unknown user looks the same", unknown.body, wrong.body)
+	e.user("boss", true)
+	e.st.Disable(u.ID)
+	want(t, "disabled looks the same", b.login("sara", goodPassword).body, wrong.body)
+	want(t, "no session", b.jars["auth.example.com"]["__Host-ca_session"], "")
+
+	for name, h := range map[string]map[string]string{"other origin": {"Origin": "https://evil.example"}, "sibling": {"Origin": "https://one.example.com"},
+		"null": {"Origin": "null"}, "none": {"Origin": ""}} {
+		r := b.send(e.s.Public(), "POST", auth+"/login", url.Values{"username": {"boss"}, "password": {goodPassword}}, h)
+		want(t, "login from "+name, r.StatusCode, 403)
+	}
+	want(t, "unknown host", b.get("https://evil.example/login").StatusCode, 421)
+	want(t, "verify is not public", b.get(auth+"/verify").StatusCode, 404)
+	log, _ := e.st.AuditLog(store.AuditFilter{Limit: 100})
+	for _, l := range log {
+		if l.Target == "nobody" {
+			t.Error("unknown usernames may be mistyped passwords and must not be logged")
+		}
+	}
+}
+
+func TestGuessingDoesNotLockOutKnownBrowser(t *testing.T) {
+	e := setup(t)
+	e.user("sara", false)
+	b, attacker := e.browser(), e.browser()
+	attacker.ip = "198.51.100.9"
+	b.login("sara", goodPassword)
+	b.post(auth + "/logout")
+	code := 0
+	for range 7 {
+		code = attacker.login("sara", "guess").StatusCode
+	}
+	want(t, "attacker slowed", code, 429)
+	fresh := e.browser()
+	want(t, "new browser waits", fresh.login("sara", goodPassword).StatusCode, 429)
+	want(t, "known browser gets in", b.login("sara", goodPassword).StatusCode, 303)
+}
+
+func TestSessionChangesAtLogin(t *testing.T) {
+	e := setup(t)
+	e.user("sara", false)
+	b := e.browser()
+	b.login("sara", goodPassword)
+	old := b.jars["auth.example.com"]["__Host-ca_session"]
+	b.login("sara", goodPassword)
+	if b.jars["auth.example.com"]["__Host-ca_session"] == old {
+		t.Error("token reused")
+	}
+	if _, err := e.st.Session(old); err == nil {
+		t.Error("old session still valid")
+	}
+}
+
+func TestDashboard(t *testing.T) {
+	e := setup(t)
+	e.user("boss", true)
+	e.user("mallory", false, "admin") // the general role named "admin"
+	m := e.browser()
+	m.login("mallory", goodPassword)
+	for _, p := range []string{"/admin", "/admin/users", "/admin/users/1", "/admin/roles", "/admin/sessions", "/admin/apps", "/admin/audit"} {
+		want(t, "non-admin GET "+p, m.get(auth+p).StatusCode, 404)
+		want(t, "anonymous GET "+p, e.browser().get(auth+p).loc, auth+"/login")
+	}
+	want(t, "non-admin POST", m.post(auth+"/admin/users/2/grant-admin").StatusCode, 404)
+
+	b := e.browser()
+	b.login("boss", goodPassword)
+	for _, p := range []string{"", "/users", "/users/1", "/users/1/delete", "/roles", "/roles/1", "/sessions", "/apps", "/audit"} {
+		want(t, "admin GET "+p, b.get(auth+"/admin"+p).StatusCode, 200)
+	}
+	r := b.post(auth+"/admin/users", "username", "newbie")
+	tmp := regexp.MustCompile(`class="secret">([a-z0-9-]+)<`).FindStringSubmatch(r.body)
+	if tmp == nil {
+		t.Fatal("no temporary password shown", r.StatusCode)
+	}
+	want(t, "bad name", b.post(auth+"/admin/users", "username", "a b\r\nX: y").StatusCode, 422)
+	want(t, "duplicate", b.post(auth+"/admin/users", "username", "NEWBIE").StatusCode, 409)
+	want(t, "last admin", b.post(auth+"/admin/users/1/disable").StatusCode, 409)
+
+	// First sign-in forces a new password before anything else.
+	n := e.browser()
+	want(t, "temporary login", n.login("newbie", tmp[1]).loc, auth+"/account")
+	want(t, "home blocked", n.get(auth+"/").loc, auth+"/account")
+	want(t, "too short", n.post(auth+"/account", "current", tmp[1], "new", "short", "confirm", "short").StatusCode, 422)
+	want(t, "wrong current", n.post(auth+"/account", "current", "x", "new", goodPassword, "confirm", goodPassword).StatusCode, 401)
+	want(t, "changed", n.post(auth+"/account", "current", tmp[1], "new", goodPassword, "confirm", goodPassword).loc, auth+"/account?ok=1")
+	want(t, "home open", n.get(auth+"/").StatusCode, 200)
+
+	// Changes ask for the password again after 10 minutes, keeping the form.
+	e.now = e.now.Add(11 * time.Minute)
+	r = b.post(auth+"/admin/roles", "app", "one", "name", "auditor")
+	if !strings.Contains(r.body, "Confirm it") || !strings.Contains(r.body, `value="auditor"`) {
+		t.Error("no password prompt with the original form")
+	}
+	want(t, "wrong confirmation", b.post(auth+"/admin/roles", "app", "one", "name", "auditor", "_password", "no").StatusCode, 401)
+	want(t, "confirmed", b.post(auth+"/admin/roles", "app", "one", "name", "auditor", "_password", goodPassword).StatusCode, 303)
+	want(t, "not asked again", b.post(auth+"/admin/users/3/roles", "role", "1").StatusCode, 303)
+
+	want(t, "reset", b.post(auth+"/admin/users/3/reset").StatusCode, 200)
+	want(t, "reset ends sessions", n.get(auth+"/").loc, auth+"/login")
+	want(t, "delete", b.post(auth+"/admin/users/3/delete").StatusCode, 303)
+
+	e.s.cfg.AdminAllowCIDRs = []string{"10.8.0.0/24"}
+	want(t, "outside allowed network", b.get(auth+"/admin").StatusCode, 404)
+}
+
+func TestExpiredTemporaryPassword(t *testing.T) {
+	e := setup(t)
+	hash, _ := password.Hash(context.Background(), goodPassword)
+	e.st.CreateUser("late", hash, false, 24*time.Hour)
+	e.now = e.now.Add(25 * time.Hour)
+	want(t, "expired", e.browser().login("late", goodPassword).StatusCode, 401)
+}
+
+func TestFailsClosed(t *testing.T) {
+	e := setup(t)
+	e.user("sara", false, "staff")
+	b := e.browser()
+	b.login("sara", goodPassword)
+	b.open("one", "/")
+	e.st.Close()
+	want(t, "database gone", b.check("one", nil).StatusCode, 500)
+}
+
+func TestBackgroundRequestsGet401(t *testing.T) {
+	e := setup(t)
+	r := e.browser().send(e.s.Public(), "GET", "https://one.example.com/.auth/start", nil, map[string]string{"Sec-Fetch-Mode": "cors"})
+	want(t, "fetch", r.StatusCode, 401)
+}
+
+func TestHTMLIsEscaped(t *testing.T) {
+	e := setup(t)
+	e.user("boss", true)
+	b := e.browser()
+	b.send(e.s.Public(), "POST", auth+"/login", url.Values{"username": {"boss"}, "password": {goodPassword}},
+		map[string]string{"User-Agent": "<script>x</script>"})
+	r := b.get(auth + "/admin/sessions")
+	if strings.Contains(r.body, "<script>") || !strings.Contains(r.body, "&lt;script&gt;") {
+		t.Error("user agent not escaped")
+	}
+	if c := r.Header.Get("Content-Security-Policy"); !strings.Contains(c, "default-src 'none'") || strings.Contains(c, "unsafe") {
+		t.Error("weak CSP", c)
+	}
+}
+
+func FuzzSafeNext(f *testing.F) {
+	for _, s := range []string{"/", "/a?b=c", "//evil", `/\evil`, "https://evil", "/%2f/evil", "/\t/evil", "/.auth/logout", "@evil", "/a#b"} {
+		f.Add(s)
+	}
+	base, _ := url.Parse("https://one.example.com/")
+	f.Fuzz(func(t *testing.T, s string) {
+		n := safeNext(s)
+		u, err := base.Parse(n)
+		if err != nil || u.Host != "one.example.com" || u.Scheme != "https" || strings.HasPrefix(n, "//") || strings.ContainsAny(n, "\\\r\n\t ") {
+			t.Fatalf("%q became %q", s, n)
+		}
+	})
+}

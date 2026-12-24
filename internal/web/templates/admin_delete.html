@@ -1,0 +1,4 @@
+{{define "body"}}
+<section><p>This removes the account, its roles and its sessions. It cannot be undone. The audit log keeps its history. To block access and keep the account, disable it instead.</p>
+<form method="post" action="/admin/users/{{.Data.ID}}/delete" class="actions"><button class="danger">Delete {{.Data.Username}}</button><a class="button quiet" href="/admin/users/{{.Data.ID}}">Keep user</a></form></section>
+{{end}}

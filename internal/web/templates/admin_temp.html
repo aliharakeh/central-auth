@@ -1,0 +1,5 @@
+{{define "body"}}
+<section><p>Give this password to <strong>{{.Data.Username}}</strong> privately. It is shown only once, works for 24 hours, and must be changed at first sign-in.</p>
+<p class="secret">{{.Data.Password}}</p>
+<a class="button" href="/admin/users/{{.Data.ID}}">Set roles for {{.Data.Username}}</a></section>
+{{end}}

@@ -1,0 +1,15 @@
+{{define "body"}}
+<dl class="stats">
+<div><dt>Active users</dt><dd>{{.Data.Stats.Users}}</dd></div>
+<div><dt>Disabled users</dt><dd>{{.Data.Stats.Disabled}}</dd></div>
+<div><dt>Auth admins</dt><dd>{{.Data.Stats.Admins}}</dd></div>
+<div><dt>Active sessions</dt><dd>{{.Data.Stats.Sessions}}</dd></div>
+<div><dt>Failed logins, 24 h</dt><dd>{{.Data.Stats.FailedToday}}</dd></div>
+</dl>
+<section><h2 id="failed">Recent failed logins</h2>
+{{if .Data.Failed}}<div class="table" role="region" aria-labelledby="failed" tabindex="0"><table>
+<thead><tr><th scope="col">User</th><th scope="col">When</th><th scope="col">IP</th><th scope="col">Reason</th></tr></thead>
+<tbody>{{range .Data.Failed}}<tr><th scope="row">{{.Target}}</th><td data-label="When">{{time .At}}</td><td data-label="IP">{{.IP}}</td><td data-label="Reason">{{.Details}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p>None recorded.</p>{{end}}
+</section>
+{{end}}

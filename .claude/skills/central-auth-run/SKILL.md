@@ -1,0 +1,88 @@
+---
+name: central-auth-run
+description: Build, run, test and change the central-auth service on a development machine. Use when asked to start the app, open the login page or dashboard locally, create a local admin, run the tests, check that a change works, or find where something lives in the code.
+---
+
+# Run and develop central-auth
+
+Run every command from the repository root. Go is the only requirement: it
+downloads the toolchain pinned in `go.mod`. NGINX, certificates and Docker are
+not needed.
+
+## Check that it works
+
+```sh
+bash .claude/skills/central-auth-run/scripts/smoke.sh
+```
+
+It builds the programs, starts the service on ports 9100 and 9101 with a
+throwaway database, signs in, opens the dashboard, then removes everything. It
+ends with `smoke test passed`, or prints the failing step and the service log.
+On Windows, run it in Git Bash.
+
+## Start it for the user
+
+```sh
+go run ./cmd/authctl -config deploy/config.dev.json admin create NAME
+go run ./cmd/authd   -config deploy/config.dev.json
+```
+
+1. The first command prints a temporary password. Give it to the user. It works for 24 hours and must be changed at first sign-in.
+2. The second keeps running, so start it in the background.
+3. Open `http://auth.localhost:9000`. Use that exact name: `localhost:9000` and `127.0.0.1:9000` return 421.
+
+Data is kept in `dev.db` in the current directory. It may hold the user's
+accounts, so ask before deleting it. If the name already exists, or its
+password is lost, use `admin recover NAME`.
+
+Links to the protected apps do not work in this mode, because they need NGINX.
+
+## Test a change
+
+```sh
+gofmt -l . && go vet ./... && go test ./...
+go test ./internal/web -run '^$' -fuzz FuzzSafeNext -fuzztime 20s   # after touching redirects
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...               # after changing dependencies
+```
+
+`gofmt -l .` must print nothing. After changing `internal/nginx/*.tmpl` or
+`deploy/config.example.json`, regenerate the committed files or a test fails:
+
+```sh
+go run ./cmd/authctl -config deploy/config.example.json nginx render deploy/nginx
+```
+
+## Where things are
+
+| Path | Contents |
+|---|---|
+| `cmd/authd`, `cmd/authctl` | The service, and the command-line tool |
+| `internal/config` | Config format and validation |
+| `internal/password` | Hashing and password rules |
+| `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
+| `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
+| `internal/web/admin.go` | Dashboard |
+| `internal/web/templates`, `style.css` | Pages, without JavaScript |
+| `internal/nginx` | NGINX file generator |
+
+## Rules to keep
+
+Read `docs/security.md` before changing login, sessions, cookies or `verify`.
+
+- Any error must deny access.
+- Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
+- Keep cookies host-only (`__Host-`, no `Domain`).
+- Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt.
+- Do not add JavaScript or inline styles. The Content-Security-Policy blocks them.
+- `dev_http` is only for localhost names. Do not loosen that check.
+
+## If a request fails
+
+| Result | Cause |
+|---|---|
+| 421 | The hostname is not in the config |
+| 403 "Request blocked" | A POST without a matching `Origin` header. With curl, add `-H "Origin: http://auth.localhost:9000"` |
+| 429 | Login delays. Wait, or use "Clear login delays" on the user's dashboard page |
+| 404 on `/admin` | Not an auth-admin, or outside `admin_allow_cidrs` |
+| Redirect to `/account` | A temporary password must be changed first |
+| Address already in use | Another copy is running. Find out whose it is before stopping it |

@@ -1,0 +1,16 @@
+{{define "body"}}
+<section>
+{{if .User.MustChange}}<p>Your password is temporary. Choose your own to continue.</p>{{end}}
+<form method="post" action="/account">
+{{template "flow" .Flow}}
+<input type="hidden" name="username" value="{{.User.Username}}" autocomplete="username">
+<div class="field"><label for="current">Current password</label>
+<input id="current" name="current" type="password" autocomplete="current-password" required></div>
+<div class="field"><label for="new">New password</label>
+<input id="new" name="new" type="password" autocomplete="new-password" minlength="{{.Data}}" aria-describedby="new-hint" required>
+<p class="hint" id="new-hint">At least {{.Data}} characters. A few unrelated words work well.</p></div>
+<div class="field"><label for="confirm">New password again</label>
+<input id="confirm" name="confirm" type="password" autocomplete="new-password" required></div>
+<button>Change password</button>
+</form></section>
+{{end}}

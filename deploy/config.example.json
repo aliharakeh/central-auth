@@ -1,0 +1,32 @@
+{
+  "auth_host": "auth.example.com",
+  "database": "/var/lib/central-auth/auth.db",
+  "public_listen": "unix:/run/central-auth/public.sock",
+  "verify_listen": "unix:/run/central-auth/verify.sock",
+  "session_idle_minutes": 30,
+  "session_max_hours": 12,
+  "admin_allow_cidrs": [],
+  "tls": {
+    "certificate": "/etc/letsencrypt/live/central-auth/fullchain.pem",
+    "key": "/etc/letsencrypt/live/central-auth/privkey.pem",
+    "acme_webroot": "/var/www/letsencrypt"
+  },
+  "apps": [
+    {
+      "key": "public",
+      "name": "Public app",
+      "host": "app.example.com",
+      "upstream": "http://127.0.0.1:8765",
+      "upstream_host": "127.0.0.1",
+      "rules": []
+    },
+    {
+      "key": "admin",
+      "name": "Admin app",
+      "host": "app2.example.com",
+      "upstream": "http://127.0.0.1:8766",
+      "upstream_host": "127.0.0.1",
+      "rules": []
+    }
+  ]
+}

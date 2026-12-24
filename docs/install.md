@@ -1,0 +1,97 @@
+# Install on Ubuntu or Debian
+
+**The NGINX files, systemd unit and certificate steps have not been run yet.**
+Try them on a test machine first.
+
+You need NGINX 1.19.4 or newer with `auth_request` (`nginx -V 2>&1 | grep auth_request`),
+certbot, and DNS records pointing every hostname at the server.
+
+## 1. Build
+
+On any machine with Go:
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/ ./cmd/...
+```
+
+Copy `bin/authd`, `bin/authctl` and `deploy/` to the server.
+
+## 2. Service
+
+```sh
+sudo useradd --system --home-dir /var/lib/central-auth --shell /usr/sbin/nologin central-auth
+sudo install -m 755 authd authctl /usr/local/bin/
+sudo install -d -o root -g central-auth -m 750 /etc/central-auth
+sudo install -o root -g central-auth -m 640 deploy/config.example.json /etc/central-auth/config.json
+sudo nano /etc/central-auth/config.json      # hostnames, apps, dashboard networks
+sudo install -m 644 deploy/central-auth.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now central-auth
+```
+
+NGINX needs access to the service's sockets. Everything else running as
+`www-data` gets that access too, so don't run other apps under that user.
+
+```sh
+sudo usermod -aG central-auth www-data
+sudo systemctl restart nginx
+```
+
+Create the first admin. Never run `authctl` as plain root, except for `nginx render`:
+
+```sh
+sudo -u central-auth authctl admin create yourname
+```
+
+## 3. NGINX and certificate
+
+Remove the packaged default site if it is enabled, because these files define
+their own default server. Then:
+
+```sh
+sudo authctl nginx render /etc/central-auth/nginx
+sudo install -d /var/www/letsencrypt
+sudo ln -s /etc/central-auth/nginx/central-auth-http.conf /etc/nginx/conf.d/
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Request the certificate with the `certbot` command at the top of
+`central-auth-http.conf`. Then switch on HTTPS and automatic reloads:
+
+```sh
+sudo ln -s /etc/central-auth/nginx/central-auth-https.conf /etc/nginx/conf.d/
+sudo nginx -t && sudo systemctl reload nginx
+sudo install -m 755 deploy/certbot-reload-nginx.sh /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+sudo certbot renew --dry-run
+```
+
+If the server is not reachable from the internet on port 80, use a certbot DNS
+plugin or your own CA, and point `tls` in the config at the resulting files.
+
+## 4. Check
+
+```sh
+sudo -u central-auth authctl doctor
+```
+
+It also reports apps that answer on a public address. Such apps can be opened
+without logging in, so make them listen on `127.0.0.1` only.
+
+Then verify by hand:
+
+- An app opened in a private window leads to the login page and back to the same page.
+- `curl -i https://APP/ -H 'X-Auth-User: admin'` does not open the app.
+- With the service stopped, apps show an error and do not open.
+
+## Everyday tasks
+
+| Task | How |
+|---|---|
+| Add an app | Add it to `config.json`, restart `central-auth`, render again, extend the certificate, reload NGINX |
+| Require a role for part of an app | Add `"rules": [{"path": "/settings", "roles": ["manager"]}]` to the app, restart, render, reload |
+| Limit the dashboard to a VPN | Set `admin_allow_cidrs`, for example `["10.8.0.0/24"]`, restart, render, reload |
+| Locked out of the dashboard | `sudo -u central-auth authctl admin recover NAME` |
+| Back up | `sudo -u central-auth authctl backup /var/lib/central-auth/backup-$(date +%F).db`, then copy it off the server |
+| Restore | Stop the service, replace `auth.db`, delete `auth.db-wal` and `auth.db-shm`, start it |
+
+Backups contain password hashes. Keep them as private as the database.

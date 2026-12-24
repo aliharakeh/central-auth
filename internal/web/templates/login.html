@@ -1,0 +1,11 @@
+{{define "body"}}
+<form method="post" action="/login">
+{{template "flow" .Flow}}
+<div class="field"><label for="username">Username</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" maxlength="64" required autofocus></div>
+<div class="field"><label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="done" required></div>
+<button>Sign in</button>
+</form>
+<p class="muted">Forgot your password? Ask an administrator to reset it.</p>
+{{end}}

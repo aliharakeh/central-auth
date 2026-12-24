@@ -1,0 +1,37 @@
+# Security design
+
+## How a login works
+
+1. NGINX asks the service about every request (`auth_request`).
+2. Without a session, the app host sets a state cookie and sends the browser to the login host.
+3. After login, the login host issues a code. It works once, for 30 seconds, for one app and one browser.
+4. The app host swaps the code for its own cookie.
+
+Cookies hold random 256-bit tokens. Roles stay in the database and are read on
+every request, so changes apply immediately. The database stores only SHA-256
+hashes of tokens.
+
+## Protections
+
+| Threat | Protection |
+|---|---|
+| Stolen database | Argon2id (64 MiB, 3 passes) with a random salt per password |
+| Password guessing | Growing delays per account and network address, up to 15 minutes; 60 attempts a minute in total from unknown browsers; NGINX limits |
+| Locking out a real user by guessing | Browsers that signed in before have a separate allowance |
+| Finding out usernames | Same message and same hashing work for every failure |
+| One hacked app attacking others | Separate `__Host-` cookie per app; login cookies are never forwarded |
+| Forged requests from other sites | Origin check on every change, for this service and for the apps |
+| Redirect abuse | Only paths on configured apps are accepted |
+| Script injection | Escaped templates, no JavaScript, strict Content-Security-Policy |
+| Unattended admin browser | Dashboard changes ask for the password again after 10 minutes |
+| Service or database failure | Every error denies access |
+
+## Limits
+
+- There is no second factor. A phished or reused password works until it is reset.
+- A hacked app can misuse the sessions of people while they use it.
+- Root access to the server defeats everything.
+- Open WebSocket connections and running downloads continue after logout. New requests are refused.
+- Apps receive **no cookies at all**. An app that needs its own cookies does not work with the generated config yet.
+- Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves.
+- Audit entries are removed after one year.

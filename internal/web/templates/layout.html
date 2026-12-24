@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · Central auth</title>
+<link rel="stylesheet" href="{{.CSS}}">
+</head>
+<body>
+{{if .User}}<header><div>
+<nav aria-label="Main">
+{{$s := .Section}}
+{{if not .User.MustChange}}<a href="/"{{if eq $s "home"}} aria-current="page"{{end}}>Your apps</a>{{end}}
+<a href="/account"{{if eq $s "account"}} aria-current="page"{{end}}>Password</a>
+{{if .Admin}}
+<a href="/admin"{{if eq $s "overview"}} aria-current="page"{{end}}>Overview</a>
+<a href="/admin/users"{{if eq $s "users"}} aria-current="page"{{end}}>Users</a>
+<a href="/admin/roles"{{if eq $s "roles"}} aria-current="page"{{end}}>Roles</a>
+<a href="/admin/sessions"{{if eq $s "sessions"}} aria-current="page"{{end}}>Sessions</a>
+<a href="/admin/apps"{{if eq $s "apps"}} aria-current="page"{{end}}>Apps</a>
+<a href="/admin/audit"{{if eq $s "audit"}} aria-current="page"{{end}}>Audit log</a>
+{{end}}
+</nav>
+<form method="post" action="/logout"><button class="quiet">Sign out {{.User.Username}}</button></form>
+</div></header>{{end}}
+<main{{if not .User}} class="narrow"{{end}}>
+<h1>{{.Title}}</h1>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{block "body" .}}{{end}}
+</main>
+</body>
+</html>
+{{define "flow"}}{{if .App}}<input type="hidden" name="app" value="{{.App}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="next" value="{{.Next}}">{{end}}{{end}}

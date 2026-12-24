@@ -1,0 +1,32 @@
+{{define "body"}}{{$u := .Data.U}}{{$base := printf "/admin/users/%d" $u.ID}}
+<section><h2>Account</h2>
+<p>{{if $u.Disabled}}Disabled{{else if $u.MustChange}}Active, with a temporary password until {{time $u.TempExpires}}{{else}}Active{{end}}{{if $u.AuthAdmin}}. Can manage this dashboard (auth-admin){{end}}.</p>
+<div class="actions">
+<form method="post" action="{{$base}}/reset"><button class="quiet">Reset password</button></form>
+<form method="post" action="{{$base}}/unlock"><button class="quiet">Clear login delays</button></form>
+{{if $u.AuthAdmin}}<form method="post" action="{{$base}}/revoke-admin"><button class="quiet">Remove auth-admin</button></form>
+{{else}}<form method="post" action="{{$base}}/grant-admin"><button class="quiet">Make auth-admin</button></form>{{end}}
+{{if $u.Disabled}}<form method="post" action="{{$base}}/enable"><button class="quiet">Enable</button></form>
+{{else}}<form method="post" action="{{$base}}/disable"><button class="danger">Disable</button></form>{{end}}
+<a class="button danger" href="{{$base}}/delete">Delete…</a>
+</div></section>
+<section><h2>Roles</h2>
+<form method="post" action="{{$base}}/roles">
+{{range .Data.Groups}}<fieldset><legend>{{.Name}}</legend>
+{{range .Roles}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Held}} checked{{end}}><span>{{.Name}}{{with .Description}} <span class="muted">{{.}}</span>{{end}}</span></label>{{else}}<p class="muted">No roles.</p>{{end}}
+</fieldset>{{end}}
+<button>Save roles</button></form></section>
+<section><h2 id="access">What this user can open</h2>
+<div class="table" role="region" aria-labelledby="access" tabindex="0"><table>
+<thead><tr><th scope="col">App</th><th scope="col">Access</th><th scope="col">General roles</th><th scope="col">App roles</th></tr></thead>
+<tbody>{{range .Data.Access}}<tr><th scope="row">{{.Name}}</th><td data-label="Access">{{if $u.Disabled}}No (disabled){{else if .Access.Allowed}}Yes{{else}}No{{end}}</td>
+<td data-label="General roles">{{or (join .Access.General) "none"}}</td><td data-label="App roles">{{or (join .Access.App) "none"}}</td></tr>{{end}}</tbody>
+</table></div></section>
+<section><h2 id="sessions">Sessions</h2>
+{{if .Data.Sessions}}<div class="table" role="region" aria-labelledby="sessions" tabindex="0"><table>
+<thead><tr><th scope="col">Last active</th><th scope="col">Signed in</th><th scope="col">IP</th><th scope="col">Apps</th><th scope="col">Browser</th></tr></thead>
+<tbody>{{range .Data.Sessions}}<tr><th scope="row">{{time .LastSeen}}</th><td data-label="Signed in">{{time .Created}}</td><td data-label="IP">{{.IP}}</td><td data-label="Apps">{{or .Apps "none"}}</td><td data-label="Browser">{{.UserAgent}}</td></tr>{{end}}</tbody>
+</table></div>
+<form method="post" action="{{$base}}/end-sessions"><p><button class="danger">End all sessions of {{$u.Username}}</button></p></form>
+{{else}}<p>Not signed in.</p>{{end}}</section>
+{{end}}

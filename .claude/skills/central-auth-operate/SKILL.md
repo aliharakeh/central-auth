@@ -1,0 +1,80 @@
+---
+name: central-auth-operate
+description: Install, configure, back up, restore, upgrade or troubleshoot a central-auth server, including its NGINX files, certificate and systemd unit. Use when deploying to a server, applying a config change, recovering a locked-out admin, or finding out why logins or apps fail there.
+---
+
+# Operate central-auth on a server
+
+To install, follow `docs/install.md` step by step. Until someone has completed
+it once, treat the NGINX files, systemd unit and certificate steps as untested
+and use a test server.
+
+## Rules
+
+- **Ask the user before** changing a live server, restarting services, requesting certificates or restoring a database. A restart of `central-auth` briefly makes every app unavailable, but keeps people signed in.
+- Do not install NGINX or create certificates on the development machine.
+- Run `authctl` as the service user: `sudo -u central-auth authctl ...`. Only `nginx render` may run as root.
+- Do not edit `auth.db` or the rendered NGINX files by hand. Use the dashboard, `authctl` or `config.json`.
+- Temporary passwords are shown once. Pass them to the user and keep them out of files, commits and tickets.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `authctl admin create NAME` | Creates an auth-admin and prints a temporary password |
+| `authctl admin recover NAME` | Re-enables the account, makes it auth-admin, resets the password and ends its sessions |
+| `authctl nginx render DIR` | Writes the two NGINX files. Does not touch NGINX |
+| `authctl backup FILE` | Copies the database safely while the service runs. Refuses to overwrite |
+| `authctl doctor` | Checks config, database, permissions, sockets, exposed apps and certificate. Exits 1 on problems |
+
+`-config FILE` goes before the command. The default is
+`/etc/central-auth/config.json`. Everything else about users, roles and
+sessions is done in the dashboard at `https://AUTH_HOST/admin`.
+
+## Apply a config change
+
+```sh
+sudo cp /etc/central-auth/config.json /etc/central-auth/config.json.bak
+# edit /etc/central-auth/config.json, then:
+sudo authctl nginx render /etc/central-auth/nginx   # also validates the config
+sudo systemctl restart central-auth
+sudo nginx -t && sudo systemctl reload nginx
+sudo -u central-auth authctl doctor
+```
+
+If `render` reports an error, fix it before restarting: the service refuses to
+start with an invalid config. For a new hostname, extend the certificate with
+the `certbot` command at the top of `central-auth-http.conf` before reloading.
+
+## Upgrade
+
+1. Run the tests, then build as in step 1 of `docs/install.md`.
+2. Back up the database.
+3. Keep the old binaries, install the new ones and restart the service.
+4. Render the NGINX files again, test and reload, then run `doctor`.
+
+## Troubleshoot
+
+Start with `doctor`, then the logs:
+
+```sh
+sudo systemctl status central-auth
+sudo journalctl -u central-auth -n 100 --no-pager
+sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
+```
+
+| Symptom | Likely cause |
+|---|---|
+| Every app shows 500 | Service stopped, or NGINX cannot open the sockets. `www-data` must be in the `central-auth` group, and NGINX restarted afterwards |
+| 502 after login | The app itself is not running on its `upstream` port |
+| "No access" after login | The user has no general role and no role in that app |
+| 403 on some pages | A path rule, or a request from another origin |
+| "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |
+| 421 | Hostname missing from the config, or the service was not restarted |
+| 429 | Login delays or NGINX limits. An admin can clear a user's delays |
+| 404 on `/admin` | Not an auth-admin, or outside `admin_allow_cidrs` |
+| "attempt to write a readonly database" | Files owned by root. Restore ownership of `/var/lib/central-auth` to `central-auth` |
+| NGINX reports a duplicate default server | The packaged default site is still enabled |
+
+Who did what is in the dashboard's audit log. See `docs/security.md` for the
+protections and their limits.

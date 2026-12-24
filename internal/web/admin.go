@@ -1,0 +1,442 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"central-auth/internal/config"
+	"central-auth/internal/password"
+	"central-auth/internal/store"
+)
+
+const (
+	reauthFor = 10 * 60 // seconds
+	tempFor   = 24 * time.Hour
+	auditPage = 50
+)
+
+func (s *Server) adminRoutes(mux *http.ServeMux) {
+	get := func(p string, h handler) { mux.HandleFunc("GET "+p, s.signedIn(s.admin(h))) }
+	post := func(p string, h handler) { mux.HandleFunc("POST "+p, s.signedIn(s.admin(s.recent(h)))) }
+	get("/admin", s.adminOverview)
+	get("/admin/users", s.adminUsers)
+	post("/admin/users", s.adminCreateUser)
+	get("/admin/users/{id}", s.withUser(s.adminUser))
+	get("/admin/users/{id}/delete", s.withUser(s.adminDeletePage))
+	post("/admin/users/{id}/{action}", s.withUser(s.adminUserAction))
+	get("/admin/sessions", s.adminSessions)
+	post("/admin/sessions/end-all", s.adminEndAll)
+	post("/admin/sessions/{id}/end", s.adminEndSession)
+	get("/admin/roles", s.adminRoles)
+	post("/admin/roles", s.adminCreateRole)
+	get("/admin/roles/{id}", s.adminRole)
+	post("/admin/roles/{id}/{action}", s.adminRoleAction)
+	get("/admin/apps", s.adminApps)
+	get("/admin/audit", s.adminAudit)
+}
+
+// admin admits only auth admins from allowed networks. Others get a 404.
+func (s *Server) admin(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+		if !sess.User.AuthAdmin || !s.cfg.AdminAllowed(clientIP(r)) {
+			s.audit(r, sess.User.Username, "admin_denied", "", "")
+			s.fail(w, r, http.StatusNotFound, "Page not found", "There is nothing at this address.")
+			return
+		}
+		h(w, r, sess)
+	}
+}
+
+type field struct{ Name, Value string }
+
+// recent asks for the password again before a change, unless it was entered
+// in the last 10 minutes. The submitted form is carried through that page.
+func (s *Server) recent(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+		if s.st.Now().Unix()-sess.ReauthAt < reauthFor {
+			h(w, r, sess)
+			return
+		}
+		status, msg := http.StatusOK, ""
+		if r.PostForm.Has("_password") {
+			var err error
+			if msg, err = s.confirm(r, sess, r.PostFormValue("_password")); err != nil {
+				s.internal(w, r, err)
+				return
+			}
+			if msg == "" {
+				if err := s.st.MarkReauth(sess.ID); err != nil {
+					s.internal(w, r, err)
+					return
+				}
+				h(w, r, sess)
+				return
+			}
+			status = http.StatusUnauthorized
+		}
+		var fields []field
+		for k, vs := range r.PostForm {
+			for _, v := range vs {
+				if k != "_password" {
+					fields = append(fields, field{k, v})
+				}
+			}
+		}
+		sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
+		s.render(w, r, status, "reauth", page{Title: "Confirm it's you", User: &sess.User, Error: msg,
+			Data: map[string]any{"Action": r.URL.Path, "Fields": fields}})
+	}
+}
+
+var notices = map[string]string{
+	"saved":    "Changes saved.",
+	"disabled": "User disabled and signed out everywhere.",
+	"enabled":  "User enabled.",
+	"deleted":  "Deleted.",
+	"unlocked": "Login delays cleared.",
+	"ended":    "Sessions ended.",
+	"created":  "Role created.",
+}
+
+func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, sess *store.Session, name, title, section string, data any, err error) {
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, name, page{Title: title, Section: section, User: &sess.User,
+		Notice: notices[r.URL.Query().Get("ok")], Data: data})
+}
+
+// problem shows expected errors to the admin and hides unexpected ones.
+func (s *Server) problem(w http.ResponseWriter, r *http.Request, sess *store.Session, err error) {
+	status, msg := http.StatusConflict, ""
+	switch {
+	case errors.Is(err, store.ErrLastAdmin):
+		msg = "This is the last active auth admin. Make someone else an auth admin first."
+	case errors.Is(err, store.ErrExists):
+		msg = "That name is already in use."
+	case errors.Is(err, store.ErrInvalid):
+		status, msg = http.StatusUnprocessableEntity, "That name is not allowed. Check the format shown under the field."
+	case errors.Is(err, store.ErrNotFound):
+		status, msg = http.StatusNotFound, "It no longer exists. Someone may have removed it."
+	default:
+		s.internal(w, r, err)
+		return
+	}
+	s.render(w, r, status, "message", page{Title: "Not done", User: &sess.User, Data: msg})
+}
+
+func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	stats, err := s.st.Stats()
+	failed, err2 := s.st.AuditLog(store.AuditFilter{Event: "login_failed", Limit: 10})
+	s.adminPage(w, r, sess, "admin_overview", "Overview", "overview",
+		map[string]any{"Stats": stats, "Failed": failed}, errors.Join(err, err2))
+}
+
+func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	q := r.FormValue("q")
+	users, err := s.st.Users(q)
+	s.adminPage(w, r, sess, "admin_users", "Users", "users", map[string]any{"Users": users, "Query": q}, err)
+}
+
+func tempPassword(ctx context.Context) (plain, hash string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	plain = password.Temporary()
+	hash, err = password.Hash(ctx, plain)
+	return plain, hash, err
+}
+
+func (s *Server) showTemp(w http.ResponseWriter, r *http.Request, sess *store.Session, id int64, username, plain string) {
+	s.adminPage(w, r, sess, "admin_temp", "Temporary password", "users",
+		map[string]any{"ID": id, "Username": username, "Password": plain}, nil)
+}
+
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	username := store.NormalizeUsername(r.PostFormValue("username"))
+	plain, hash, err := tempPassword(r.Context())
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	id, err := s.st.CreateUser(username, hash, false, tempFor)
+	if err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, "user_created", username, "")
+	s.showTemp(w, r, sess, id, username, plain)
+}
+
+func pathID(r *http.Request) int64 {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id
+}
+
+type userHandler func(http.ResponseWriter, *http.Request, *store.Session, *store.User)
+
+func (s *Server) withUser(h userHandler) handler {
+	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+		u, err := s.st.UserByID(pathID(r))
+		if err != nil {
+			s.problem(w, r, sess, err)
+			return
+		}
+		h(w, r, sess, u)
+	}
+}
+
+type roleChoice struct {
+	store.Role
+	Held bool
+}
+type roleGroup struct {
+	Name  string
+	Roles []roleChoice
+}
+
+// groups arranges roles by app, general roles first.
+func (s *Server) groups(all []store.Role, held map[int64]bool) []roleGroup {
+	var out []roleGroup
+	add := func(app, name string) {
+		g := roleGroup{Name: name}
+		for _, role := range all {
+			if role.App == app {
+				g.Roles = append(g.Roles, roleChoice{role, held[role.ID]})
+			}
+		}
+		out = append(out, g)
+	}
+	add("", "General (every app)")
+	for _, a := range s.cfg.Apps {
+		add(a.Key, a.Name)
+	}
+	return out
+}
+
+func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
+	all, err1 := s.st.Roles()
+	mine, err2 := s.st.UserRoles(u.ID)
+	links, err3 := s.appLinks(u.ID)
+	sessions, err4 := s.st.Sessions(u.ID)
+	held := map[int64]bool{}
+	for _, role := range mine {
+		held[role.ID] = true
+	}
+	s.adminPage(w, r, sess, "admin_user", u.Username, "users", map[string]any{
+		"U": u, "Groups": s.groups(all, held), "Access": links, "Sessions": sessions,
+	}, errors.Join(err1, err2, err3, err4))
+}
+
+func (s *Server) adminDeletePage(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
+	s.adminPage(w, r, sess, "admin_delete", "Delete "+u.Username, "users", u, nil)
+}
+
+func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
+	var err error
+	event, detail, ok := "", "", "saved"
+	back := fmt.Sprintf("/admin/users/%d", u.ID)
+	switch r.PathValue("action") {
+	case "disable":
+		event, ok, err = "user_disabled", "disabled", s.st.Disable(u.ID)
+	case "enable":
+		event, ok, err = "user_enabled", "enabled", s.st.Enable(u.ID)
+	case "delete":
+		event, ok, back, err = "user_deleted", "deleted", "/admin/users", s.st.DeleteUser(u.ID)
+	case "grant-admin":
+		event, err = "auth_admin_granted", s.st.SetAdmin(u.ID, true)
+	case "revoke-admin":
+		event, err = "auth_admin_revoked", s.st.SetAdmin(u.ID, false)
+	case "end-sessions":
+		event, ok, err = "sessions_ended", "ended", s.st.EndUserSessions(u.ID)
+	case "unlock":
+		k := store.HashToken(u.Username)
+		event, ok = "delays_cleared", "unlocked"
+		err = s.st.ClearAttempts("user:"+k, "device:"+k+":%", fmt.Sprintf("confirm:%d", u.ID))
+	case "roles":
+		event = "roles_changed"
+		detail, err = s.saveRoles(u.ID, r.PostForm["role"])
+	case "reset":
+		plain, hash, e := tempPassword(r.Context())
+		if e == nil {
+			e = s.st.SetPassword(u.ID, hash, tempFor)
+		}
+		if e != nil {
+			s.problem(w, r, sess, e)
+			return
+		}
+		s.audit(r, sess.User.Username, "password_reset", u.Username, "")
+		s.showTemp(w, r, sess, u.ID, u.Username, plain)
+		return
+	default:
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, event, u.Username, detail)
+	redirect(w, r, back+"?ok="+ok)
+}
+
+func roleLabel(r store.Role) string {
+	if r.App == "" {
+		return r.Name
+	}
+	return r.App + ":" + r.Name
+}
+
+func (s *Server) saveRoles(userID int64, picked []string) (string, error) {
+	all, err := s.st.Roles()
+	if err != nil {
+		return "", err
+	}
+	want := map[string]bool{}
+	for _, p := range picked {
+		want[p] = true
+	}
+	var ids []int64
+	var names []string
+	for _, role := range all {
+		if want[strconv.FormatInt(role.ID, 10)] {
+			ids = append(ids, role.ID)
+			names = append(names, roleLabel(role))
+		}
+	}
+	detail := "now: " + strings.Join(names, ", ")
+	if len(names) == 0 {
+		detail = "now: none"
+	}
+	return detail, s.st.SetUserRoles(userID, ids)
+}
+
+func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	list, err := s.st.Sessions(0)
+	s.adminPage(w, r, sess, "admin_sessions", "Sessions", "sessions",
+		map[string]any{"Sessions": list, "Current": sess.ID}, err)
+}
+
+func (s *Server) adminEndSession(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	if err := s.st.EndSession(pathID(r)); err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, "session_ended", r.PostFormValue("username"), "")
+	redirect(w, r, "/admin/sessions?ok=ended")
+}
+
+func (s *Server) adminEndAll(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	if err := s.st.EndAllSessions(); err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, "sessions_ended", "everyone", "")
+	redirect(w, r, "/login?out=1")
+}
+
+func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	all, err := s.st.Roles()
+	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles",
+		map[string]any{"Groups": s.groups(all, nil), "Apps": s.cfg.Apps}, err)
+}
+
+func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	app, name := r.PostFormValue("app"), strings.TrimSpace(r.PostFormValue("name"))
+	err := store.ErrInvalid
+	if config.NameRE.MatchString(name) && (app == "" || s.cfg.App(app) != nil) {
+		err = s.st.CreateRole(app, name, clip(r.PostFormValue("description")))
+	}
+	if err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, "role_created", roleLabel(store.Role{App: app, Name: name}), "")
+	redirect(w, r, "/admin/roles?ok=created")
+}
+
+func clip(d string) string {
+	if r := []rune(strings.TrimSpace(d)); len(r) > 200 {
+		return string(r[:200])
+	} else {
+		return string(r)
+	}
+}
+
+func (s *Server) role(id int64) (store.Role, error) {
+	all, err := s.st.Roles()
+	if err != nil {
+		return store.Role{}, err
+	}
+	for _, role := range all {
+		if role.ID == id {
+			return role, nil
+		}
+	}
+	return store.Role{}, store.ErrNotFound
+}
+
+func (s *Server) adminRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	role, err := s.role(pathID(r))
+	if err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	holders, err := s.st.RoleHolders(role.ID)
+	s.adminPage(w, r, sess, "admin_role", "Role "+roleLabel(role), "roles",
+		map[string]any{"Role": role, "Holders": holders}, err)
+}
+
+func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	role, err := s.role(pathID(r))
+	event, ok := "", ""
+	if err == nil {
+		switch r.PathValue("action") {
+		case "describe":
+			event, ok, err = "role_described", "saved", s.st.DescribeRole(role.ID, clip(r.PostFormValue("description")))
+		case "delete":
+			event, ok, err = "role_deleted", "deleted", s.st.DeleteRole(role.ID)
+		default:
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
+		s.problem(w, r, sess, err)
+		return
+	}
+	s.audit(r, sess.User.Username, event, roleLabel(role), "")
+	redirect(w, r, "/admin/roles?ok="+ok)
+}
+
+func (s *Server) adminApps(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	s.adminPage(w, r, sess, "admin_apps", "Apps", "apps", s.cfg.Apps, nil)
+}
+
+func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	q := r.URL.Query()
+	day := func(k string, plus time.Duration) int64 {
+		t, err := time.Parse(time.DateOnly, q.Get(k))
+		if err != nil {
+			return 0
+		}
+		return t.Add(plus).Unix()
+	}
+	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	log, err := s.st.AuditLog(store.AuditFilter{User: q.Get("user"), Event: q.Get("event"),
+		From: day("from", 0), To: day("to", 24*time.Hour), Before: before, Limit: auditPage + 1})
+	names, err2 := s.st.AuditEvents()
+	older := ""
+	if len(log) > auditPage {
+		log = log[:auditPage]
+		older = "/admin/audit?" + url.Values{"user": {q.Get("user")}, "event": {q.Get("event")}, "from": {q.Get("from")},
+			"to": {q.Get("to")}, "before": {strconv.FormatInt(log[auditPage-1].ID, 10)}}.Encode()
+	}
+	s.adminPage(w, r, sess, "admin_audit", "Audit log", "audit", map[string]any{"Log": log, "Events": names, "Older": older,
+		"User": q.Get("user"), "Event": q.Get("event"), "From": q.Get("from"), "To": q.Get("to")}, errors.Join(err, err2))
+}

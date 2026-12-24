@@ -1,0 +1,5 @@
+{{define "body"}}
+{{range .Data}}<section><h2><a href="{{.URL}}">{{.Name}}</a></h2>
+<p class="muted">Your roles: {{join .Access.General}}{{if and .Access.General .Access.App}}, {{end}}{{join .Access.App}}</p></section>
+{{else}}<section><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
+{{end}}

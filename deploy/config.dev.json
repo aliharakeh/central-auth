@@ -1,0 +1,11 @@
+{
+  "auth_host": "auth.localhost:9000",
+  "database": "dev.db",
+  "public_listen": "127.0.0.1:9000",
+  "verify_listen": "127.0.0.1:9001",
+  "dev_http": true,
+  "apps": [
+    { "key": "public", "name": "Public app", "host": "app.localhost:9000", "upstream": "http://127.0.0.1:8765" },
+    { "key": "admin", "name": "Admin app", "host": "app2.localhost:9000", "upstream": "http://127.0.0.1:8766" }
+  ]
+}

@@ -1,0 +1,11 @@
+{{define "body"}}{{$cur := .Data.Current}}
+<section><h2 id="all">Signed-in users</h2>
+<div class="table" role="region" aria-labelledby="all" tabindex="0"><table>
+<thead><tr><th scope="col">User</th><th scope="col">Last active</th><th scope="col">IP</th><th scope="col">Apps</th><th scope="col">Browser</th><th scope="col">Action</th></tr></thead>
+<tbody>{{range .Data.Sessions}}<tr><th scope="row"><a href="/admin/users/{{.User.ID}}">{{.User.Username}}</a>{{if eq .ID $cur}} (you, now){{end}}</th>
+<td data-label="Last active">{{time .LastSeen}}</td><td data-label="IP">{{.IP}}</td><td data-label="Apps">{{or .Apps "none"}}</td><td data-label="Browser">{{.UserAgent}}</td>
+<td><form method="post" action="/admin/sessions/{{.ID}}/end"><input type="hidden" name="username" value="{{.User.Username}}"><button class="danger" aria-label="End session of {{.User.Username}} from {{.IP}}">End</button></form></td></tr>{{end}}</tbody>
+</table></div></section>
+<section><h2>Sign everyone out</h2><p>Ends every session, including yours.</p>
+<form method="post" action="/admin/sessions/end-all"><button class="danger">End all sessions</button></form></section>
+{{end}}

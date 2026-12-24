@@ -1,0 +1,12 @@
+{{define "body"}}{{$d := .Data}}
+<section><form method="get" action="/admin/audit"><div class="row">
+<div class="field"><label for="user">User or target</label><input id="user" name="user" value="{{$d.User}}" autocomplete="off"></div>
+<div class="field"><label for="event">Event</label><select id="event" name="event"><option value="">All</option>{{range $d.Events}}<option{{if eq . $d.Event}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+<div class="field"><label for="from">From (UTC)</label><input id="from" name="from" type="date" value="{{$d.From}}"></div>
+<div class="field"><label for="to">To (UTC)</label><input id="to" name="to" type="date" value="{{$d.To}}"></div></div>
+<button>Filter</button></form></section>
+<section>{{if $d.Log}}<div class="table" role="region" aria-label="Audit log entries" tabindex="0"><table>
+<thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">By</th><th scope="col">Target</th><th scope="col">IP</th><th scope="col">Details</th></tr></thead>
+<tbody>{{range $d.Log}}<tr><th scope="row">{{time .At}}</th><td data-label="Event">{{.Name}}</td><td data-label="By">{{.Actor}}</td><td data-label="Target">{{.Target}}</td><td data-label="IP">{{.IP}}</td><td data-label="Details">{{or .Details "none"}}</td></tr>{{end}}</tbody>
+</table></div>{{with $d.Older}}<p><a class="button quiet" href="{{.}}">Older entries</a></p>{{end}}{{else}}<p>No entries match.</p>{{end}}</section>
+{{end}}

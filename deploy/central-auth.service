@@ -1,0 +1,55 @@
+[Unit]
+Description=Central authentication service
+After=local-fs.target
+Before=nginx.service
+
+[Service]
+ExecStart=/usr/local/bin/authd -config /etc/central-auth/config.json
+User=central-auth
+Group=central-auth
+Restart=on-failure
+RestartSec=2
+
+# Sockets: NGINX gets in through membership of the central-auth group.
+RuntimeDirectory=central-auth
+RuntimeDirectoryMode=0750
+# Database: this user only.
+StateDirectory=central-auth
+StateDirectoryMode=0700
+UMask=0077
+
+# The service only needs its two Unix sockets and its database.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# Go probes some limits at startup; refuse such calls instead of killing it.
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

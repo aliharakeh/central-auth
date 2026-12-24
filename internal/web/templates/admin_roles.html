@@ -1,0 +1,14 @@
+{{define "body"}}
+<section><h2>Create a role</h2>
+<form method="post" action="/admin/roles"><div class="row">
+<div class="field"><label for="app">Applies to</label><select id="app" name="app"><option value="">Every app (general)</option>{{range .Data.Apps}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></div>
+<div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required></div>
+<div class="field"><label for="description">Description (optional)</label><input id="description" name="description" maxlength="200" autocomplete="off"></div></div>
+<p class="hint field" id="name-hint">Names use lowercase letters, digits and dashes, and can't be changed later. A general role opens every app.</p>
+<button>Create role</button></form></section>
+{{range $i, $g := .Data.Groups}}<section><h2 id="g{{$i}}">{{$g.Name}}</h2>
+{{if $g.Roles}}<div class="table" role="region" aria-labelledby="g{{$i}}" tabindex="0"><table>
+<thead><tr><th scope="col">Role</th><th scope="col">Description</th><th scope="col">Users</th></tr></thead>
+<tbody>{{range $g.Roles}}<tr><th scope="row"><a href="/admin/roles/{{.ID}}">{{.Name}}</a></th><td data-label="Description">{{or .Description "none"}}</td><td data-label="Users">{{.Holders}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p>No roles.</p>{{end}}</section>{{end}}
+{{end}}
