@@ -7,6 +7,6 @@
 <button>Filter</button></form></section>
 <section>{{if $d.Log}}<div class="table" role="region" aria-label="Audit log entries" tabindex="0"><table>
 <thead><tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">By</th><th scope="col">Target</th><th scope="col">IP</th><th scope="col">Details</th></tr></thead>
-<tbody>{{range $d.Log}}<tr><th scope="row">{{time .At}}</th><td data-label="Event">{{.Name}}</td><td data-label="By">{{.Actor}}</td><td data-label="Target">{{.Target}}</td><td data-label="IP">{{.IP}}</td><td data-label="Details">{{or .Details "none"}}</td></tr>{{end}}</tbody>
-</table></div>{{with $d.Older}}<p><a class="button quiet" href="{{.}}">Older entries</a></p>{{end}}{{else}}<p>No entries match.</p>{{end}}</section>
+<tbody>{{range $d.Log}}<tr><th scope="row" class="time">{{time .At}}</th><td data-label="Event">{{.Name}}</td><td data-label="By">{{.Actor}}</td><td data-label="Target">{{.Target}}</td><td data-label="IP">{{.IP}}</td><td data-label="Details">{{or .Details "none"}}</td></tr>{{end}}</tbody>
+</table></div>{{with $d.Older}}<p><a class="button quiet" href="{{.}}">Older entries</a></p>{{end}}{{else}}<p class="empty">No entries match.</p>{{end}}</section>
 {{end}}

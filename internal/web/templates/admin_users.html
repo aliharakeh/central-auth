@@ -1,18 +1,18 @@
 {{define "body"}}
-<section><h2>Create a user</h2>
+<details><summary>Create a user</summary>
 <form method="post" action="/admin/users">
 <div class="field"><label for="username">Username</label>
 <input id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required>
 <p class="hint" id="username-hint">2 to 64 characters: letters, digits and . _ @ + -</p></div>
-<button>Create user</button></form></section>
+<button>Create user</button></form></details>
 <section><h2 id="all">All users</h2>
-<form method="get" action="/admin/users" role="search"><div class="field"><label for="q">Find by username</label>
-<input id="q" name="q" type="search" value="{{.Data.Query}}" autocomplete="off" enterkeyhint="search"></div></form>
+<form method="get" action="/admin/users" role="search" class="search"><div><label for="q">Find by username</label>
+<input id="q" name="q" type="search" value="{{.Data.Query}}" autocomplete="off" enterkeyhint="search"></div><button class="quiet">Search</button></form>
 {{if .Data.Users}}<div class="table" role="region" aria-labelledby="all" tabindex="0"><table>
 <thead><tr><th scope="col">Username</th><th scope="col">Status</th><th scope="col">Dashboard</th><th scope="col">Created</th></tr></thead>
 <tbody>{{range .Data.Users}}<tr><th scope="row"><a href="/admin/users/{{.ID}}">{{.Username}}</a></th>
-<td data-label="Status">{{if .Disabled}}Disabled{{else if .MustChange}}Temporary password{{else}}Active{{end}}</td>
-<td data-label="Dashboard">{{if .AuthAdmin}}Auth admin{{else}}No{{end}}</td><td data-label="Created">{{time .Created}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p>No users match.</p>{{end}}
+<td data-label="Status">{{if .Disabled}}<span class="badge bad">Disabled</span>{{else if .MustChange}}<span class="badge warn">Temporary password</span>{{else}}<span class="badge ok">Active</span>{{end}}</td>
+<td data-label="Dashboard">{{if .AuthAdmin}}<span class="badge info">Auth admin</span>{{else}}No{{end}}</td><td data-label="Created" class="time">{{time .Created}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">No users match.</p>{{end}}
 </section>
 {{end}}

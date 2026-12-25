@@ -1,5 +1,5 @@
 {{define "body"}}
-<section>
+<section class="slim">
 {{if .User.MustChange}}<p>Your password is temporary. Choose your own to continue.</p>{{end}}
 <form method="post" action="/account">
 {{template "flow" .Flow}}

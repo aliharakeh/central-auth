@@ -5,8 +5,10 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net"
@@ -27,6 +29,10 @@ var templateFS embed.FS
 
 //go:embed style.css
 var styleCSS []byte
+
+// styleVersion changes the stylesheet URL when its content changes, because
+// browsers keep the old one for an hour.
+var styleVersion = fmt.Sprintf("%.6x", sha256.Sum256(styleCSS))
 
 type Server struct {
 	cfg       *config.Config
@@ -160,6 +166,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if r.Host != s.cfg.AuthHost {
 		p.CSS = "/.auth/style.css"
 	}
+	p.CSS += "?v=" + styleVersion
 	p.Admin = p.User != nil && p.User.AuthAdmin && !p.User.MustChange
 	var buf bytes.Buffer
 	if err := s.pages[name].Execute(&buf, p); err != nil {

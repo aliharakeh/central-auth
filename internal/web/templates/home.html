@@ -1,5 +1,5 @@
 {{define "body"}}
-{{range .Data}}<section><h2><a href="{{.URL}}">{{.Name}}</a></h2>
-<p class="muted">Your roles: {{join .Access.General}}{{if and .Access.General .Access.App}}, {{end}}{{join .Access.App}}</p></section>
-{{else}}<section><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
+{{if .Data}}<ul class="apps">{{range .Data}}<li><h2><a href="{{.URL}}">{{.Name}}</a></h2>
+<div class="badges"><span class="muted">Your roles:</span>{{range .Access.General}}<span class="badge">{{.}}</span>{{end}}{{range .Access.App}}<span class="badge">{{.}}</span>{{end}}</div></li>{{end}}</ul>
+{{else}}<section class="slim"><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
 {{end}}

@@ -1,5 +1,5 @@
 {{define "body"}}
-<section><p>Enter your password to make this change. You won't be asked again for 10 minutes.</p>
+<section class="slim"><p>Enter your password to make this change. You won't be asked again for 10 minutes.</p>
 <form method="post" action="{{.Data.Action}}">
 {{range .Data.Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <div class="field"><label for="_password">Your password</label>

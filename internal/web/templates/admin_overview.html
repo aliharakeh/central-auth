@@ -9,7 +9,7 @@
 <section><h2 id="failed">Recent failed logins</h2>
 {{if .Data.Failed}}<div class="table" role="region" aria-labelledby="failed" tabindex="0"><table>
 <thead><tr><th scope="col">User</th><th scope="col">When</th><th scope="col">IP</th><th scope="col">Reason</th></tr></thead>
-<tbody>{{range .Data.Failed}}<tr><th scope="row">{{.Target}}</th><td data-label="When">{{time .At}}</td><td data-label="IP">{{.IP}}</td><td data-label="Reason">{{.Details}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p>None recorded.</p>{{end}}
+<tbody>{{range .Data.Failed}}<tr><th scope="row">{{.Target}}</th><td data-label="When" class="time">{{time .At}}</td><td data-label="IP">{{.IP}}</td><td data-label="Reason">{{.Details}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">None recorded.</p>{{end}}
 </section>
 {{end}}
