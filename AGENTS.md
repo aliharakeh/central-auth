@@ -1,7 +1,7 @@
 # central-auth
 
-Central username/password login for web apps behind NGINX: a Go service
-(`authd`), a command-line tool (`authctl`) and an admin dashboard.
+Central username/password login for web apps behind NGINX. One Go program,
+`central-auth`, holds the service, the command-line tool and the admin dashboard.
 
 Before starting, read the skill that matches the task:
 

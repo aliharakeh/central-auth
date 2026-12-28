@@ -1,4 +1,4 @@
-// authctl does the few things the dashboard cannot.
+// central-auth is the login service and its command-line tool in one program.
 package main
 
 import (
@@ -13,53 +13,91 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
+	"central-auth/deploy"
 	"central-auth/internal/config"
 	"central-auth/internal/nginx"
 	"central-auth/internal/password"
 	"central-auth/internal/store"
 )
 
-const usage = `Usage: authctl [-config FILE] COMMAND
+const usage = `Usage: central-auth [-config FILE] COMMAND
 
+  serve                run the service
   admin create NAME    create an auth admin with a temporary password
   admin recover NAME   re-enable NAME, make it an auth admin, reset its password
   nginx render DIR     write the NGINX files to DIR (does not touch NGINX)
   backup FILE          write a consistent copy of the database to a new file
   doctor               check config, database, permissions and certificate
+  print WHAT           print a built-in file: config, service or renewal-hook
+  version              print the version
+
 `
 
+// commands maps each command to its number of arguments.
+var commands = map[string]int{"serve": 0, "admin create": 1, "admin recover": 1, "nginx render": 1,
+	"backup": 1, "doctor": 0, "print": 1, "version": 0}
+
 func main() {
-	path := flag.String("config", "/etc/central-auth/config.json", "configuration file")
-	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	path := flag.String("config", defaultConfig(), "configuration file")
+	flag.Usage = func() {
+		fmt.Fprint(os.Stderr, usage)
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if err := run(*path, flag.Args()); err != nil {
-		fmt.Fprintln(os.Stderr, "authctl:", err)
+		fmt.Fprintln(os.Stderr, "central-auth:", err)
 		os.Exit(1)
 	}
 }
 
+func defaultConfig() string {
+	if runtime.GOOS == "windows" {
+		return "config.json"
+	}
+	return "/etc/central-auth/config.json"
+}
+
+// parse splits the arguments into a known command and its argument, if any.
+func parse(args []string) (cmd, arg string, err error) {
+	for n := 1; n <= min(len(args), 2); n++ {
+		cmd = strings.Join(args[:n], " ")
+		if want, ok := commands[cmd]; ok && len(args) == n+want {
+			return cmd, strings.Join(args[n:], ""), nil
+		}
+	}
+	return "", "", errors.New("unknown or incomplete command")
+}
+
 func run(path string, args []string) error {
-	cmd := strings.Join(args[:min(len(args), 2)], " ")
-	known := map[string]int{"admin create": 3, "admin recover": 3, "nginx render": 3, "doctor": 1}
-	if len(args) == 2 && args[0] == "backup" {
-		cmd = "backup"
-	} else if n, ok := known[cmd]; !ok || len(args) != n {
+	cmd, arg, err := parse(args)
+	if err != nil {
 		flag.Usage()
-		return errors.New("unknown or incomplete command")
+		return err
+	}
+	switch cmd {
+	case "version":
+		fmt.Println("central-auth", version())
+		return nil
+	case "print":
+		return printFile(arg)
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
-	if cmd == "nginx render" {
-		return render(cfg, args[2])
+	switch cmd {
+	case "serve":
+		return serve(cfg)
+	case "nginx render":
+		return render(cfg, arg)
 	}
 	// Files created by root would lock the service out of its own database.
 	if os.Geteuid() == 0 {
-		return errors.New("do not run this as root; use: sudo -u central-auth authctl ...")
+		return errors.New("do not run this as root; use: sudo -u central-auth central-auth ...")
 	}
 	if cmd == "doctor" {
 		if _, err := os.Stat(cfg.Database); err != nil {
@@ -73,15 +111,32 @@ func run(path string, args []string) error {
 	defer st.Close()
 	switch cmd {
 	case "backup":
-		if err := st.Backup(args[1]); err != nil {
+		if err := st.Backup(arg); err != nil {
 			return err
 		}
-		fmt.Println("Backup written to", args[1])
+		fmt.Println("Backup written to", arg)
 		return nil
 	case "doctor":
 		return doctor(cfg, st)
 	}
-	return admin(st, args[1], args[2])
+	return admin(st, strings.TrimPrefix(cmd, "admin "), arg)
+}
+
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	return fmt.Sprintf("%s %s %s/%s", info.Main.Version, info.GoVersion, runtime.GOOS, runtime.GOARCH)
+}
+
+func printFile(name string) error {
+	text, ok := map[string]string{"config": deploy.Config, "service": deploy.Service, "renewal-hook": deploy.RenewalHook}[name]
+	if !ok {
+		return fmt.Errorf("no built-in file %q; use config, service or renewal-hook", name)
+	}
+	_, err := fmt.Print(text)
+	return err
 }
 
 func admin(st *store.Store, action, name string) error {
@@ -149,7 +204,7 @@ func doctor(cfg *config.Config, st *store.Store) error {
 
 	stats, err := st.Stats()
 	if err == nil && stats.Admins == 0 {
-		err = errors.New("none; run: authctl admin create NAME")
+		err = errors.New("none; run: central-auth admin create NAME")
 	}
 	report("active auth admin", err)
 

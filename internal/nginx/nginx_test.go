@@ -21,7 +21,7 @@ func TestRender(t *testing.T) {
 	for name, text := range files {
 		b, err := os.ReadFile("../../deploy/nginx/" + name)
 		if err != nil || strings.ReplaceAll(string(b), "\r\n", "\n") != text {
-			t.Errorf("deploy/nginx/%s is out of date; run authctl nginx render", name)
+			t.Errorf("deploy/nginx/%s is out of date; run central-auth nginx render", name)
 		}
 	}
 	c.AdminAllowCIDRs = []string{"10.8.0.0/24"}

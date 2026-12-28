@@ -4,7 +4,7 @@ After=local-fs.target
 Before=nginx.service
 
 [Service]
-ExecStart=/usr/local/bin/authd -config /etc/central-auth/config.json
+ExecStart=/usr/local/bin/central-auth -config /etc/central-auth/config.json serve
 User=central-auth
 Group=central-auth
 Restart=on-failure

@@ -13,19 +13,21 @@ and use a test server.
 
 - **Ask the user before** changing a live server, restarting services, requesting certificates or restoring a database. A restart of `central-auth` briefly makes every app unavailable, but keeps people signed in.
 - Do not install NGINX or create certificates on the development machine.
-- Run `authctl` as the service user: `sudo -u central-auth authctl ...`. Only `nginx render` may run as root.
-- Do not edit `auth.db` or the rendered NGINX files by hand. Use the dashboard, `authctl` or `config.json`.
+- Run `central-auth` as the service user: `sudo -u central-auth central-auth ...`. Only `nginx render` may run as root.
+- Do not edit `auth.db` or the rendered NGINX files by hand. Use the dashboard, `central-auth` or `config.json`.
 - Temporary passwords are shown once. Pass them to the user and keep them out of files, commits and tickets.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `authctl admin create NAME` | Creates an auth-admin and prints a temporary password |
-| `authctl admin recover NAME` | Re-enables the account, makes it auth-admin, resets the password and ends its sessions |
-| `authctl nginx render DIR` | Writes the two NGINX files. Does not touch NGINX |
-| `authctl backup FILE` | Copies the database safely while the service runs. Refuses to overwrite |
-| `authctl doctor` | Checks config, database, permissions, sockets, exposed apps and certificate. Exits 1 on problems |
+| `central-auth admin create NAME` | Creates an auth-admin and prints a temporary password |
+| `central-auth admin recover NAME` | Re-enables the account, makes it auth-admin, resets the password and ends its sessions |
+| `central-auth nginx render DIR` | Writes the two NGINX files. Does not touch NGINX |
+| `central-auth backup FILE` | Copies the database safely while the service runs. Refuses to overwrite |
+| `central-auth print WHAT` | Prints a built-in file: `config`, `service` or `renewal-hook` |
+| `central-auth version` | Prints the version |
+| `central-auth doctor` | Checks config, database, permissions, sockets, exposed apps and certificate. Exits 1 on problems |
 
 `-config FILE` goes before the command. The default is
 `/etc/central-auth/config.json`. Everything else about users, roles and
@@ -36,10 +38,10 @@ sessions is done in the dashboard at `https://AUTH_HOST/admin`.
 ```sh
 sudo cp /etc/central-auth/config.json /etc/central-auth/config.json.bak
 # edit /etc/central-auth/config.json, then:
-sudo authctl nginx render /etc/central-auth/nginx   # also validates the config
+sudo central-auth nginx render /etc/central-auth/nginx   # also validates the config
 sudo systemctl restart central-auth
 sudo nginx -t && sudo systemctl reload nginx
-sudo -u central-auth authctl doctor
+sudo -u central-auth central-auth doctor
 ```
 
 If `render` reports an error, fix it before restarting: the service refuses to
@@ -50,8 +52,10 @@ the `certbot` command at the top of `central-auth-http.conf` before reloading.
 
 1. Run the tests, then build as in step 1 of `docs/install.md`.
 2. Back up the database.
-3. Keep the old binaries, install the new ones and restart the service.
+3. Keep the old binary, install the new one and restart the service.
 4. Render the NGINX files again, test and reload, then run `doctor`.
+
+Compare `central-auth print service` with the installed systemd unit, because it can change between versions.
 
 ## Troubleshoot
 

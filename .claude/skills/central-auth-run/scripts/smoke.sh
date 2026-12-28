@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds and runs the service with a throwaway database, signs in and opens
-# the dashboard. Usage, from anywhere: bash .../smoke.sh
+# the dashboard. Usage, from anywhere: bash .../smoke.sh [BINARY]
 set -euo pipefail
+bin=${1:+$(realpath "$1")}
 cd "$(dirname "$0")/../../../.."
 
 work=$(mktemp -d)
@@ -14,8 +15,10 @@ finish() {
 }
 trap finish EXIT
 
-export CGO_ENABLED=0
-go build -o "$work/" ./cmd/...
+if [ -z "$bin" ]; then
+  CGO_ENABLED=0 go build -o "$work/" ./cmd/central-auth
+  bin=$work/central-auth
+fi
 cd "$work" # the config uses a relative database path
 cat > config.json <<'JSON'
 { "auth_host": "auth.localhost:9100", "database": "smoke.db", "dev_http": true,
@@ -23,8 +26,8 @@ cat > config.json <<'JSON'
   "apps": [{ "key": "demo", "host": "demo.localhost:9100", "upstream": "http://127.0.0.1:8765" }] }
 JSON
 
-temp=$(./authctl -config config.json admin create smoke | sed -n 's/^Temporary password: //p')
-./authd -config config.json > log 2>&1 &
+temp=$("$bin" -config config.json admin create smoke | sed -n 's/^Temporary password: //p')
+"$bin" -config config.json serve > log 2>&1 &
 pid=$!
 
 base=http://auth.localhost:9100

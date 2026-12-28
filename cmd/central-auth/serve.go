@@ -1,10 +1,8 @@
-// authd is the central authentication service.
 package main
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,20 +15,8 @@ import (
 	"central-auth/internal/web"
 )
 
-func main() {
-	path := flag.String("config", "/etc/central-auth/config.json", "configuration file")
-	flag.Parse()
-	if err := run(*path); err != nil {
-		slog.Error("authd stopped", "err", err)
-		os.Exit(1)
-	}
-}
-
-func run(path string) error {
-	cfg, err := config.Load(path)
-	if err != nil {
-		return err
-	}
+// serve runs the service until it is told to stop.
+func serve(cfg *config.Config) error {
 	st, err := store.Open(cfg.Database, cfg.Idle(), cfg.Max())
 	if err != nil {
 		return err

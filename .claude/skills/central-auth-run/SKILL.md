@@ -15,16 +15,17 @@ not needed.
 bash .claude/skills/central-auth-run/scripts/smoke.sh
 ```
 
-It builds the programs, starts the service on ports 9100 and 9101 with a
+It builds the program, starts the service on ports 9100 and 9101 with a
 throwaway database, signs in, opens the dashboard, then removes everything. It
 ends with `smoke test passed`, or prints the failing step and the service log.
-On Windows, run it in Git Bash.
+On Windows, run it in Git Bash. To test an already built binary,
+pass its path as an argument.
 
 ## Start it for the user
 
 ```sh
-go run ./cmd/authctl -config deploy/config.dev.json admin create NAME
-go run ./cmd/authd   -config deploy/config.dev.json
+go run ./cmd/central-auth -config deploy/config.dev.json admin create NAME
+go run ./cmd/central-auth -config deploy/config.dev.json serve
 ```
 
 1. The first command prints a temporary password. Give it to the user. It works for 24 hours and must be changed at first sign-in.
@@ -49,14 +50,16 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...               # after chan
 `deploy/config.example.json`, regenerate the committed files or a test fails:
 
 ```sh
-go run ./cmd/authctl -config deploy/config.example.json nginx render deploy/nginx
+go run ./cmd/central-auth -config deploy/config.example.json nginx render deploy/nginx
 ```
 
 ## Where things are
 
 | Path | Contents |
 |---|---|
-| `cmd/authd`, `cmd/authctl` | The service, and the command-line tool |
+| `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` has the other commands |
+| `deploy` | Config template, systemd unit and renewal hook, built into the program |
+| `build.sh` | Builds the release binaries into `bin/` |
 | `internal/config` | Config format and validation |
 | `internal/password` | Hashing and password rules |
 | `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
