@@ -56,6 +56,18 @@ func TestRender(t *testing.T) {
 		}
 	}
 
+	c.AuthHost, c.Apps[1].Host, c.Apps[1].Path = "203.0.113.10", "", "/two"
+	if files, err = Render(c); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(files[HTTPFile], "--preferred-profile shortlived \\\n#     --ip-address 203.0.113.10 -d app.example.com\n") {
+		t.Error("wrong certbot command for an IP address")
+	}
+	if strings.Contains(files[HTTPSFile], "ssl_reject_handshake") {
+		t.Error("browsers send no hostname for an IP address, so the default server must not refuse them")
+	}
+
+	c.Apps[1].Path = ""
 	c.Apps[1].Host = strings.Repeat("long-", 9) + "name.example.com"
 	c.DisableIPv6 = true
 	if files, err = Render(c); err != nil {

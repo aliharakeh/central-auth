@@ -39,13 +39,19 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	get("/admin/roles/{id}", s.adminRole)
 	post("/admin/roles/{id}/{action}", s.adminRoleAction)
 	get("/admin/apps", s.adminApps)
+	get("/admin/apps/new", s.adminNewApp)
+	post("/admin/apps", s.adminSaveApp)
+	get("/admin/apps/{key}", s.adminApp)
+	post("/admin/apps/{key}", s.adminSaveApp)
+	post("/admin/apps/{key}/delete", s.adminRemoveApp)
+	post("/admin/apply", s.adminApply)
 	get("/admin/audit", s.adminAudit)
 }
 
 // admin admits only auth admins from allowed networks. Others get a 404.
 func (s *Server) admin(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-		if !sess.User.AuthAdmin || !s.cfg.AdminAllowed(clientIP(r)) {
+		if !sess.User.AuthAdmin || !s.cfg().AdminAllowed(clientIP(r)) {
 			s.audit(r, sess.User.Username, "admin_denied", "", "")
 			s.fail(w, r, http.StatusNotFound, "Page not found", "There is nothing at this address.")
 			return
@@ -103,6 +109,9 @@ var notices = map[string]string{
 	"unlocked": "Login delays cleared.",
 	"ended":    "Sessions ended.",
 	"created":  "Role created.",
+	"app":      "App saved. Give people a role on their user page to let them in.",
+	"checking": "Checking again. Reload this page in a moment.",
+	"removed":  "App removed. Its roles are kept, in case you add it again.",
 }
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, sess *store.Session, name, title, section string, data any, err error) {
@@ -215,7 +224,7 @@ func (s *Server) groups(all []store.Role, held map[int64]bool) []roleGroup {
 		out = append(out, g)
 	}
 	add("", "General (every app)")
-	for _, a := range s.cfg.Apps {
+	for _, a := range s.cfg().Apps {
 		add(a.Key, a.Name)
 	}
 	return out
@@ -344,13 +353,13 @@ func (s *Server) adminEndAll(w http.ResponseWriter, r *http.Request, sess *store
 func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	all, err := s.st.Roles()
 	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles",
-		map[string]any{"Groups": s.groups(all, nil), "Apps": s.cfg.Apps}, err)
+		map[string]any{"Groups": s.groups(all, nil), "Apps": s.cfg().Apps}, err)
 }
 
 func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	app, name := r.PostFormValue("app"), strings.TrimSpace(r.PostFormValue("name"))
 	err := store.ErrInvalid
-	if config.NameRE.MatchString(name) && (app == "" || s.cfg.App(app) != nil) {
+	if config.NameRE.MatchString(name) && (app == "" || s.cfg().App(app) != nil) {
 		err = s.st.CreateRole(app, name, clip(r.PostFormValue("description")))
 	}
 	if err != nil {
@@ -412,10 +421,6 @@ func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *s
 	}
 	s.audit(r, sess.User.Username, event, roleLabel(role), "")
 	redirect(w, r, "/admin/roles?ok="+ok)
-}
-
-func (s *Server) adminApps(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	s.adminPage(w, r, sess, "admin_apps", "Apps", "apps", s.cfg.Apps, nil)
 }
 
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, sess *store.Session) {

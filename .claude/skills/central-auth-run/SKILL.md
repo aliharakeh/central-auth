@@ -19,7 +19,7 @@ It builds the program, starts the service on ports 9100 and 9101 with a
 throwaway database, signs in, opens the dashboard, then removes everything. It
 ends with `smoke test passed`, or prints the failing step and the service log.
 On Windows, run it in Git Bash. To test an already built binary,
-pass its path as an argument.
+pass its path as an argument. Do not run it as root: the program refuses, and the test fails.
 
 ## Start it for the user
 
@@ -32,11 +32,14 @@ go run ./cmd/central-auth -config deploy/config.dev.json serve
 2. The second keeps running, so start it in the background.
 3. Open `http://auth.localhost:9000`. Use that exact name: `localhost:9000` and `127.0.0.1:9000` return 421.
 
-Data is kept in `dev.db` in the current directory. It may hold the user's
+Data is kept in `dev.db` and `apps.json` in the current directory. It may hold the user's
 accounts, so ask before deleting it. If the name already exists, or its
 password is lost, use `admin recover NAME`.
 
-Links to the protected apps do not work in this mode, because they need NGINX.
+Links to the protected apps do not work in this mode, because they need NGINX. To
+see the login with apps below paths, replace an app's `host` with a `path` such as
+`/app1` in a copy of the config. To develop an app itself, use `dev-proxy.py` from
+the `central-auth-connect-app` skill.
 
 ## Test a change
 
@@ -61,6 +64,9 @@ install NGINX on the user's own machine for this.
 CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
 ```
 
+`TestLive` covers apps with their own hostnames, `TestLiveIP` a server with only an
+IP address and apps below paths.
+
 ## Where things are
 
 | Path | Contents |
@@ -68,11 +74,12 @@ CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
 | `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` has the other commands |
 | `deploy` | Config template, systemd unit and renewal hook, built into the program |
 | `build.sh` | Builds the release binaries into `bin/` |
-| `internal/config` | Config format and validation |
+| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
 | `internal/password` | Hashing and password rules |
 | `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
-| `internal/web/admin.go` | Dashboard |
+| `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
+| `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates`, `style.css` | Pages, without JavaScript |
 | `internal/nginx` | NGINX file generator |
 
@@ -85,6 +92,7 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt.
 - Do not add JavaScript or inline styles. The Content-Security-Policy blocks them.
+- The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
 - `dev_http` is only for localhost names. Do not loosen that check.
 
 ## If a request fails

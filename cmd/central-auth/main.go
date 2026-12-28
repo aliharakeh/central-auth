@@ -3,13 +3,10 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +16,7 @@ import (
 	"time"
 
 	"central-auth/deploy"
+	"central-auth/internal/apply"
 	"central-auth/internal/config"
 	"central-auth/internal/nginx"
 	"central-auth/internal/password"
@@ -31,15 +29,19 @@ const usage = `Usage: central-auth [-config FILE] COMMAND
   admin create NAME    create an auth admin with a temporary password
   admin recover NAME   re-enable NAME, make it an auth admin, reset its password
   nginx render DIR     write the NGINX files to DIR (does not touch NGINX)
-  backup FILE          write a consistent copy of the database to a new file
+  apply                put the config and the dashboard's apps into NGINX: write
+                       the files, test them and reload NGINX (needs root)
+  backup FILE          write a consistent copy of the database to a new file,
+                       and the dashboard's apps to FILE.apps.json
   doctor               check config, database, permissions and certificate
-  print WHAT           print a built-in file: config, service or renewal-hook
+  print WHAT           print a built-in file: config, service, renewal-hook,
+                       apply-service or apply-path
   version              print the version
 
 `
 
 // commands maps each command to its number of arguments.
-var commands = map[string]int{"serve": 0, "admin create": 1, "admin recover": 1, "nginx render": 1,
+var commands = map[string]int{"serve": 0, "admin create": 1, "admin recover": 1, "nginx render": 1, "apply": 0,
 	"backup": 1, "doctor": 0, "print": 1, "version": 0}
 
 func main() {
@@ -86,6 +88,12 @@ func run(path string, args []string) error {
 	case "print":
 		return printFile(arg)
 	}
+	if cmd == "apply" {
+		if os.Geteuid() != 0 {
+			return errors.New("this changes NGINX; use: sudo central-auth apply")
+		}
+		return apply.Run(path, apply.DefaultDirs(path), apply.Exec)
+	}
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
@@ -116,7 +124,7 @@ func run(path string, args []string) error {
 			return err
 		}
 		fmt.Println("Backup written to", arg)
-		return nil
+		return backupApps(cfg, arg+".apps.json")
 	case "doctor":
 		return doctor(cfg, st)
 	}
@@ -132,11 +140,32 @@ func version() string {
 }
 
 func printFile(name string) error {
-	text, ok := map[string]string{"config": deploy.Config, "service": deploy.Service, "renewal-hook": deploy.RenewalHook}[name]
+	text, ok := map[string]string{"config": deploy.Config, "service": deploy.Service, "renewal-hook": deploy.RenewalHook,
+		"apply-service": deploy.ApplyService, "apply-path": deploy.ApplyPath}[name]
 	if !ok {
-		return fmt.Errorf("no built-in file %q; use config, service or renewal-hook", name)
+		return fmt.Errorf("no built-in file %q; use config, service, renewal-hook, apply-service or apply-path", name)
 	}
 	_, err := fmt.Print(text)
+	return err
+}
+
+// backupApps copies the apps that were added in the dashboard, if there are any.
+func backupApps(cfg *config.Config, file string) error {
+	b, err := os.ReadFile(cfg.AppsFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Close()); err == nil {
+		fmt.Println("Apps written to", file)
+	}
 	return err
 }
 
@@ -205,7 +234,7 @@ func noIPv6() bool {
 func doctor(cfg *config.Config, st *store.Store) error {
 	problems := 0
 	report := func(what string, err error) {
-		if errors.Is(err, errSkipped) {
+		if errors.Is(err, apply.ErrSkipped) {
 			fmt.Printf("skipped  %s: %v\n", what, err)
 			return
 		}
@@ -236,10 +265,10 @@ func doctor(cfg *config.Config, st *store.Store) error {
 		report("service reachable at "+l, dial(l))
 	}
 	for _, a := range cfg.Apps {
-		report(a.Key+" only reachable through NGINX", exposed(a.Upstream))
+		report(a.Key+" only reachable through NGINX", apply.Exposed(a.Upstream))
 	}
 	if cfg.TLS.Certificate != "" && !cfg.DevHTTP {
-		report("certificate", certificate(cfg))
+		report("certificate", apply.Certificate(cfg))
 	}
 	if problems > 0 {
 		return fmt.Errorf("%d problem(s) found", problems)
@@ -257,61 +286,4 @@ func dial(addr string) error {
 		return err
 	}
 	return c.Close()
-}
-
-// exposed tries the app's port on every non-loopback address of this host.
-func exposed(upstream string) error {
-	u, err := url.Parse(upstream)
-	if err != nil {
-		return err
-	}
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return err
-	}
-	for _, a := range addrs {
-		n, ok := a.(*net.IPNet)
-		if !ok || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast() {
-			continue
-		}
-		target := net.JoinHostPort(n.IP.String(), u.Port())
-		if c, err := net.DialTimeout("tcp", target, 300*time.Millisecond); err == nil {
-			c.Close()
-			return fmt.Errorf("port answers on %s; make the app listen on 127.0.0.1 only", target)
-		}
-	}
-	return nil
-}
-
-var errSkipped = errors.New("this user cannot read it (normal with certbot)")
-
-func certificate(cfg *config.Config) error {
-	b, err := os.ReadFile(cfg.TLS.Certificate)
-	if errors.Is(err, os.ErrPermission) {
-		return errSkipped
-	}
-	if err != nil {
-		return err
-	}
-	block, _ := pem.Decode(b)
-	if block == nil {
-		return errors.New("not a PEM file")
-	}
-	crt, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return err
-	}
-	hosts := []string{cfg.AuthHost}
-	for _, a := range cfg.Apps {
-		hosts = append(hosts, a.Host)
-	}
-	for _, h := range hosts {
-		if err := crt.VerifyHostname(h); err != nil {
-			return err
-		}
-	}
-	if left := time.Until(crt.NotAfter); left < 10*24*time.Hour {
-		return fmt.Errorf("expires %s; check that renewal works", crt.NotAfter.Format(time.DateOnly))
-	}
-	return nil
 }

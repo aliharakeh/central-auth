@@ -1,0 +1,15 @@
+[Unit]
+Description=Put central-auth apps into NGINX
+
+[Service]
+# Runs as root, because it changes and reloads NGINX. The login service cannot do
+# that itself. It only leaves a list of apps, which is checked again here.
+Type=oneshot
+ExecStart=/usr/local/bin/central-auth -config /etc/central-auth/config.json apply
+UMask=0077
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes

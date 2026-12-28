@@ -38,3 +38,6 @@
 </html>
 {{define "brand"}}<span class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="currentColor"/><path class="cut" d="M14 6a5 5 0 0 0-2.3 9.4L10.500 22h7l-1.200-6.600A5 5 0 0 0 14 6z"/></svg>Central auth</span>{{end}}
 {{define "flow"}}{{if .App}}<input type="hidden" name="app" value="{{.App}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="next" value="{{.Next}}">{{end}}{{end}}
+{{define "sync"}}{{with .}}<p class="{{.Class}}" role="status">{{.Text}}{{with .Command}} <code>{{.}}</code>{{end}}</p>
+{{with .List}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Retry}}<form method="post" action="/admin/apply" class="field"><button class="quiet">Check again</button></form>{{end}}{{end}}{{end}}

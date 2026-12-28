@@ -6,7 +6,7 @@ dashboard. One Go program, one SQLite file, no external identity provider.
 Everything is in one binary, `central-auth`:
 
 - `central-auth serve` runs the service: login pages, dashboard and NGINX's session check.
-- The other commands create the first admin, render the NGINX files, make backups and check the setup. Run it without arguments for the list.
+- The other commands create the first admin, put the apps into NGINX, make backups and check the setup. Run it without arguments for the list.
 
 NGINX is still needed in front of it to protect the apps.
 
@@ -23,20 +23,24 @@ NGINX is still needed in front of it to protect the apps.
 
 ## Set it up on a server
 
-You need an Ubuntu server, a domain, and Go on your own computer. In short:
+You need an Ubuntu server and Go on your own computer. A domain is optional: with
+only an IP address, the apps are `https://203.0.113.10/app1`, `/app2` and so on.
+The address is one setting, `auth_host`, so a domain can come later. In short:
 
-1. Point `auth.example.com` at the server.
+1. Point `auth.example.com` at the server, if you have a domain.
 2. Build the program with `./build.sh linux/amd64` and copy it to the server.
 3. Install the tools on the server: `sudo apt install nginx certbot`.
 4. Write the config, start the service, and get the certificate.
-5. Create the first admin, then add your apps.
+5. Create the first admin.
+6. Start your apps, and add each in the dashboard with a name and a local address: `app1` and `http://localhost:8765` become `https://your-address/app1`.
 
 The [setup guide](docs/install.md) has every command. With Claude Code, open this
 repository and ask it to "set up central-auth on my server".
 
 ## Use it in your apps
 
-An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
+The app can run on the same server, in Docker or on another machine, and can be
+your own or a ready-made one. An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
 from request headers. The [app guide](.claude/skills/central-auth-connect-app/SKILL.md)
 has code for Python and Node, a helper for testing on your computer, and the server steps.
 
@@ -92,7 +96,7 @@ X-Auth-General-Roles: staff
 X-Auth-App-Roles: editor,viewer
 ```
 
-Link to `/.auth/logout` on the app's own host to offer sign-out.
+Link to `/.auth/logout` on the address of the app to offer sign-out.
 
 ## Develop
 
