@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,15 +41,20 @@ CREATE TABLE IF NOT EXISTS users(
   created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS roles(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  app TEXT NOT NULL,            -- '' is a general role
+  app TEXT NOT NULL,            -- '' is a general role, which can be given in every app
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   UNIQUE(app, name));
-CREATE TABLE IF NOT EXISTS user_roles(
+CREATE TABLE IF NOT EXISTS grants(  -- a role counts only in the app it was given in
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  app TEXT NOT NULL,
   role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
-  PRIMARY KEY(user_id, role_id)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS user_roles_role ON user_roles(role_id);
+  PRIMARY KEY(user_id, app, role_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS grants_role ON grants(role_id);
+CREATE TABLE IF NOT EXISTS app_admins(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  app TEXT NOT NULL,
+  PRIMARY KEY(user_id, app)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sessions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   token_hash TEXT NOT NULL UNIQUE,
@@ -177,29 +183,55 @@ func query[T any](s *Store, scan func(*sql.Rows, *T) error, q string, args ...an
 	return out, rows.Err()
 }
 
-// Seed creates the starting roles once per app, so deleted ones stay deleted.
+// Seed creates the starting roles once, so deleted ones stay deleted, and
+// brings a database of an older version up to date.
 func (s *Store) Seed(apps []string) error {
 	return s.tx(func(tx *sql.Tx) error {
-		for _, app := range append([]string{""}, apps...) {
-			r, err := tx.Exec(`INSERT OR IGNORE INTO meta(key) VALUES(?)`, "seeded:"+app)
-			if err != nil {
+		r, err := tx.Exec(`INSERT OR IGNORE INTO meta(key) VALUES('seeded:general')`)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO roles(app,name) VALUES('','viewer'),('','editor'),('','manager')`); err != nil {
 				return err
 			}
-			if n, _ := r.RowsAffected(); n == 0 {
-				continue
-			}
-			names := []string{"viewer", "editor", "manager"}
-			if app == "" {
-				names = []string{"admin", "staff"}
-			}
-			for _, name := range names {
-				if _, err := tx.Exec(`INSERT OR IGNORE INTO roles(app,name) VALUES(?,?)`, app, name); err != nil {
-					return err
-				}
-			}
 		}
-		return nil
+		return migrate(tx, apps)
 	})
+}
+
+// migrate replaces the table user_roles, in which a general role counted in
+// every app. Everyone keeps the access they had to the apps that exist now.
+func migrate(tx *sql.Tx, apps []string) error {
+	var old int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='user_roles'`).Scan(&old); err != nil || old == 0 {
+		return err
+	}
+	for _, app := range apps {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO grants(user_id,app,role_id)
+			SELECT ur.user_id,?,r.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.app=''`, app); err != nil {
+			return err
+		}
+	}
+	for _, q := range []string{
+		`INSERT OR IGNORE INTO grants(user_id,app,role_id)
+			SELECT ur.user_id,r.app,r.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.app<>''`,
+		// Every app used to start with its own viewer, editor and manager. They
+		// are general roles now, so the untouched copies are merged into those.
+		`INSERT OR IGNORE INTO grants(user_id,app,role_id)
+			SELECT gr.user_id,gr.app,g.id FROM grants gr JOIN roles r ON r.id=gr.role_id JOIN roles g ON g.app='' AND g.name=r.name
+			WHERE r.app<>'' AND r.description='' AND r.name IN ('viewer','editor','manager')`,
+		`DELETE FROM roles WHERE app<>'' AND description='' AND name IN ('viewer','editor','manager')
+			AND EXISTS(SELECT 1 FROM roles g WHERE g.app='' AND g.name=roles.name)`,
+		`DROP TABLE user_roles`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- users ----
@@ -334,12 +366,14 @@ type Role struct {
 
 func (s *Store) Roles() ([]Role, error) {
 	return query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.ID, &v.App, &v.Name, &v.Description, &v.Holders) },
-		`SELECT id,app,name,description,(SELECT count(*) FROM user_roles WHERE role_id=roles.id) FROM roles ORDER BY app,name`)
+		`SELECT id,app,name,description,(SELECT count(DISTINCT user_id) FROM grants WHERE role_id=roles.id) FROM roles ORDER BY app,name`)
 }
 
+// CreateRole refuses a name that would mean two roles in one app.
 func (s *Store) CreateRole(app, name, description string) error {
-	r, err := s.db.Exec(`INSERT INTO roles(app,name,description) VALUES(?,?,?) ON CONFLICT DO NOTHING`, app, name, description)
-	if err = one(r, err); errors.Is(err, ErrNotFound) {
+	err := one(s.db.Exec(`INSERT INTO roles(app,name,description) SELECT ?1,?2,?3
+		WHERE NOT EXISTS(SELECT 1 FROM roles WHERE name=?2 AND (app=?1 OR app='' OR ?1=''))`, app, name, description))
+	if errors.Is(err, ErrNotFound) {
 		return ErrExists
 	}
 	return err
@@ -351,23 +385,75 @@ func (s *Store) DeleteRole(id int64) error {
 	return one(s.db.Exec(`DELETE FROM roles WHERE id=?`, id))
 }
 
-func (s *Store) RoleHolders(id int64) ([]User, error) {
-	return query(s, func(r *sql.Rows, u *User) error { return r.Scan(u.fields()...) },
-		`SELECT `+userCols+` FROM users u JOIN user_roles ur ON ur.user_id=u.id WHERE ur.role_id=? ORDER BY u.username`, id)
+// Holder is a user with a role in one app.
+type Holder struct {
+	ID            int64
+	Username, App string
 }
 
-func (s *Store) UserRoles(userID int64) ([]Role, error) {
-	return query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.ID, &v.App, &v.Name, &v.Description) },
-		`SELECT r.id,r.app,r.name,r.description FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.app,r.name`, userID)
+func (s *Store) RoleHolders(id int64) ([]Holder, error) {
+	return query(s, func(r *sql.Rows, h *Holder) error { return r.Scan(&h.ID, &h.Username, &h.App) },
+		`SELECT u.id,u.username,g.app FROM users u JOIN grants g ON g.user_id=u.id WHERE g.role_id=? ORDER BY u.username,g.app`, id)
 }
 
-func (s *Store) SetUserRoles(userID int64, roleIDs []int64) error {
-	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM user_roles WHERE user_id=?`, userID); err != nil {
+// ---- access to apps ----
+
+// Grant is what a user was given in one app.
+type Grant struct {
+	App     string
+	RoleIDs []int64
+	Admin   bool // app administrator
+}
+
+// Has reports whether the role was given.
+func (g Grant) Has(roleID int64) bool { return slices.Contains(g.RoleIDs, roleID) }
+
+// Grant reads what a user was given in one app.
+func (s *Store) Grant(userID int64, app string) (Grant, error) {
+	g := Grant{App: app}
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM app_admins WHERE user_id=? AND app=?)`, userID, app).Scan(&g.Admin); err != nil {
+		return g, err
+	}
+	var err error
+	g.RoleIDs, err = query(s, func(r *sql.Rows, id *int64) error { return r.Scan(id) },
+		`SELECT role_id FROM grants WHERE user_id=? AND app=?`, userID, app)
+	return g, err
+}
+
+func setRoles(tx *sql.Tx, userID int64, g Grant) error {
+	if _, err := tx.Exec(`DELETE FROM grants WHERE user_id=? AND app=?`, userID, g.App); err != nil {
+		return err
+	}
+	for _, id := range g.RoleIDs {
+		// A role of another app cannot be given here.
+		r, err := tx.Exec(`INSERT OR IGNORE INTO grants(user_id,app,role_id) SELECT ?1,?2,id FROM roles WHERE id=?3 AND app IN ('',?2)`, userID, g.App, id)
+		if err = one(r, err); errors.Is(err, ErrNotFound) {
+			return ErrInvalid
+		} else if err != nil {
 			return err
 		}
-		for _, id := range roleIDs {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)`, userID, id); err != nil {
+	}
+	return nil
+}
+
+// SetRoles replaces the roles of a user in one app and nothing else.
+func (s *Store) SetRoles(userID int64, app string, roleIDs []int64) error {
+	return s.tx(func(tx *sql.Tx) error { return setRoles(tx, userID, Grant{App: app, RoleIDs: roleIDs}) })
+}
+
+// SetGrants replaces roles and app administrators' rights in the given apps.
+// What the user has in other apps stays.
+func (s *Store) SetGrants(userID int64, grants []Grant) error {
+	return s.tx(func(tx *sql.Tx) error {
+		for _, g := range grants {
+			if err := setRoles(tx, userID, g); err != nil {
+				return err
+			}
+			q := `DELETE FROM app_admins WHERE user_id=? AND app=?`
+			if g.Admin {
+				q = `INSERT OR IGNORE INTO app_admins(user_id,app) VALUES(?,?)`
+			}
+			if _, err := tx.Exec(q, userID, g.App); err != nil {
 				return err
 			}
 		}
@@ -375,32 +461,57 @@ func (s *Store) SetUserRoles(userID int64, roleIDs []int64) error {
 	})
 }
 
-// Access holds the roles that count in one app.
-type Access struct{ General, App []string }
+// AppUsers returns everyone who can open the app.
+func (s *Store) AppUsers(app string) ([]User, error) {
+	return query(s, func(r *sql.Rows, u *User) error { return r.Scan(u.fields()...) },
+		`SELECT `+userCols+` FROM users u WHERE u.auth_admin OR u.id IN
+			(SELECT user_id FROM grants WHERE app=?1 UNION SELECT user_id FROM app_admins WHERE app=?1) ORDER BY u.username`, app)
+}
 
-// Allowed reports whether the roles open the app at all.
-func (a Access) Allowed() bool { return len(a.General)+len(a.App) > 0 }
+// Access is what a user may do in one app.
+type Access struct {
+	General, App        []string // role names, general ones and the app's own
+	AuthAdmin, AppAdmin bool     // both have every role in the app
+}
+
+// All reports whether the user has every role without being given any.
+func (a Access) All() bool { return a.AuthAdmin || a.AppAdmin }
+
+// Roles returns every role name once.
+func (a Access) Roles() []string {
+	out := slices.Clone(a.General)
+	for _, n := range a.App {
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Allowed reports whether the user can open the app at all.
+func (a Access) Allowed() bool { return a.All() || len(a.General)+len(a.App) > 0 }
 
 // Any reports whether one of the wanted roles is held.
 func (a Access) Any(want []string) bool {
-	for _, w := range want {
-		for _, h := range append(append([]string{}, a.General...), a.App...) {
-			if w == h {
-				return true
-			}
-		}
-	}
-	return false
+	return a.All() || slices.ContainsFunc(a.Roles(), func(have string) bool { return slices.Contains(want, have) })
 }
 
 func (s *Store) Access(userID int64, app string) (Access, error) {
 	var a Access
-	roles, err := s.UserRoles(userID)
+	err := s.db.QueryRow(`SELECT auth_admin,EXISTS(SELECT 1 FROM app_admins WHERE user_id=users.id AND app=?) FROM users WHERE id=?`,
+		app, userID).Scan(&a.AuthAdmin, &a.AppAdmin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	} else if err != nil {
+		return a, err
+	}
+	roles, err := query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.App, &v.Name) },
+		`SELECT app,name FROM roles WHERE app IN ('',?1) AND (?2 OR id IN (SELECT role_id FROM grants WHERE user_id=?3 AND app=?1)) ORDER BY name`,
+		app, a.All(), userID)
 	for _, r := range roles {
-		switch r.App {
-		case "":
+		if r.App == "" {
 			a.General = append(a.General, r.Name)
-		case app:
+		} else {
 			a.App = append(a.App, r.Name)
 		}
 	}

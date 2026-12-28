@@ -81,10 +81,24 @@ protected apps needs NGINX, so those links do not work in this mode.
 
 ## Roles
 
-- **General roles** count in every app, and open every app.
-- **App roles** count in one app only.
-- A user with neither cannot open the app.
-- **auth-admin** gives access to the dashboard. It is a separate switch on the user, not a role.
+Every user has their own roles in each app. Someone can be an editor in one app,
+a viewer in the next, and have no access to a third. Any role in an app opens it.
+
+- **General roles** can be given in every app, but count only in the apps where you give them. It starts with `viewer`, `editor` and `manager`.
+- **App roles** belong to one app, for what only that app knows, such as `librarian`.
+
+Two kinds of people stand above the roles. Both are switches on the user's page:
+
+| | Auth admin | App administrator |
+|---|---|---|
+| Has every role | in every app | in their app |
+| Gives and takes roles, creates app roles | in every app | in their app |
+| Lets existing users into the app | every app | their app |
+| Creates accounts, resets passwords, disables users | yes | no |
+| Appoints auth admins and app administrators | yes | no |
+| Manages apps, general roles, sessions, audit log | yes | no |
+
+App administrators find "People and roles" next to their app on the start page.
 
 Apps receive these headers and can trust them, because NGINX overwrites
 anything the browser sends under the same names:
@@ -92,9 +106,12 @@ anything the browser sends under the same names:
 ```text
 X-Auth-User: lina
 X-Auth-App: public
-X-Auth-General-Roles: staff
-X-Auth-App-Roles: editor,viewer
+X-Auth-App-Roles: editor,librarian
+X-Auth-General-Roles: editor
 ```
+
+`X-Auth-App-Roles` has every role the user has in this app, so it is the one to
+read. `X-Auth-General-Roles` repeats those of them that are general roles.
 
 Link to `/.auth/logout` on the address of the app to offer sign-out.
 

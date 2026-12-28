@@ -1,0 +1,29 @@
+{{define "body"}}{{$base := .Data.Base}}{{$app := .Data.App}}
+<details><summary>Give someone access</summary>
+<form method="post" action="{{$base}}/people">
+<div class="field"><label for="username">Username</label>
+<input id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required>
+<p class="hint" id="username-hint">The exact name of an existing account. Auth admins create accounts.</p></div>
+<fieldset><legend>Roles in {{$app.Name}}</legend>
+{{range .Data.Roles}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"><span>{{.Name}}{{with .Description}} <span class="muted">{{.}}</span>{{end}}</span></label>
+{{else}}<p class="muted">No roles.</p>{{end}}</fieldset>
+<button>Give access</button></form></details>
+<section><h2 id="people">Who can open {{$app.Name}}</h2>
+{{if .Data.People}}<div class="table" role="region" aria-labelledby="people" tabindex="0"><table>
+<thead><tr><th scope="col">User</th><th scope="col">Status</th><th scope="col">Roles</th></tr></thead>
+<tbody>{{range .Data.People}}<tr><th scope="row"><a href="{{$base}}/people/{{.ID}}">{{.Username}}</a></th>
+<td data-label="Status">{{if .Disabled}}<span class="badge bad">Disabled</span>{{else}}<span class="badge ok">Active</span>{{end}}</td>
+<td data-label="Roles">{{if .Access.AuthAdmin}}<span class="badge info">Every role, as auth admin</span>{{else if .Access.AppAdmin}}<span class="badge info">Every role, as app administrator</span>{{else}}{{join .Access.Roles}}{{end}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">Nobody yet.</p>{{end}}</section>
+<section><h2 id="roles">Roles in {{$app.Name}}</h2>
+{{if .Data.Roles}}<div class="table" role="region" aria-labelledby="roles" tabindex="0"><table>
+<thead><tr><th scope="col">Role</th><th scope="col">Kind</th><th scope="col">Description</th></tr></thead>
+<tbody>{{range .Data.Roles}}<tr><th scope="row">{{if .App}}<a href="{{$base}}/roles/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th><td data-label="Kind">{{if .App}}Only in this app{{else}}General{{end}}</td><td data-label="Description">{{or .Description "none"}}</td></tr>{{end}}</tbody>
+</table></div>{{else}}<p class="empty">No roles.</p>{{end}}</section>
+<details><summary>Create a role for {{$app.Name}}</summary>
+<form method="post" action="{{$base}}/roles"><div class="row">
+<div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required></div>
+<div class="field"><label for="description">Description (optional)</label><input id="description" name="description" maxlength="200" autocomplete="off"></div></div>
+<p class="hint field" id="name-hint">Names use lowercase letters, digits and dashes, and can't be changed later. The app itself must know what the role means.</p>
+<button>Create role</button></form></details>
+{{end}}

@@ -85,8 +85,14 @@ Every request that reaches the app carries:
 |---|---|---|
 | `X-Auth-User` | `lina` | Lowercase username. Use it as the user's id |
 | `X-Auth-App` | `reports` | The app's key |
-| `X-Auth-General-Roles` | `staff` | Roles that count in every app. Comma-separated, missing if none |
-| `X-Auth-App-Roles` | `editor,viewer` | Roles in this app only. Comma-separated, missing if none |
+| `X-Auth-App-Roles` | `editor,librarian` | Every role the user has in this app. Comma-separated, missing if none |
+| `X-Auth-General-Roles` | `editor` | Those of them that are general roles, which exist in every app. Rarely needed |
+
+General roles have the same name in every app, but are given per app: an editor
+here can be a viewer elsewhere. Use `viewer`, `editor` and `manager` where they fit,
+and app roles for what only this app knows. Auth admins and this app's
+administrators arrive with every role that exists here, so check for roles only,
+and create each role that the app checks in the dashboard.
 
 Refuse requests without `X-Auth-User`, and check roles before sensitive actions.
 
@@ -102,8 +108,7 @@ def identify():
     g.user = request.headers.get("X-Auth-User")
     if not g.user:
         abort(403)
-    names = request.headers.get("X-Auth-General-Roles", "") + "," + request.headers.get("X-Auth-App-Roles", "")
-    g.roles = {n for n in names.split(",") if n}
+    g.roles = {n for n in request.headers.get("X-Auth-App-Roles", "").split(",") if n}
 
 def require(*roles):
     if not g.roles & set(roles):
@@ -131,8 +136,7 @@ const app = express();
 app.use((req, res, next) => {
   req.user = req.get("X-Auth-User");
   if (!req.user) return res.sendStatus(403);
-  const names = [req.get("X-Auth-General-Roles"), req.get("X-Auth-App-Roles")];
-  req.roles = new Set(names.join(",").split(",").filter(Boolean));
+  req.roles = new Set((req.get("X-Auth-App-Roles") ?? "").split(",").filter(Boolean));
   next();
 });
 
@@ -333,7 +337,7 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
      "name": "Reports",
      "host": "reports.example.com",
      "upstream": "http://127.0.0.1:8770",
-     "rules": [{ "path": "/settings", "roles": ["manager", "admin"] }]
+     "rules": [{ "path": "/settings", "roles": ["manager"] }]
    }
    ```
 
@@ -356,7 +360,7 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    | `keep_path` | Only with `path`. `true` leaves the path in the requests the app receives |
    | `upstream` | `http://`, a loopback IP and a port, with no path |
    | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
-   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, general or app. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
+   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, general or app. Auth admins and the app's administrators always pass. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
    | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
    | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
 
@@ -391,12 +395,15 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
 
 ## 5. Give people access
 
-Nobody can open the new app yet, except people with a general role. An
-auth-admin opens `https://AUTH_HOST/admin`, then Users, and ticks roles:
+Only auth admins can open the new app yet. They have every role in every app. An
+auth admin opens `https://AUTH_HOST/admin`, then Users, then a user, and ticks what
+that user is in this app:
 
-- **App roles** open this app only. A new app starts with `viewer`, `editor` and `manager`. More can be added under Roles.
-- **General roles** open every app.
-- **auth-admin** only opens the dashboard. It does not open any app.
+- **General roles**, `viewer`, `editor` and `manager` to begin with. They count only in the app where they are ticked.
+- **App roles**, which exist in this app only. Create them on the app's page, "People and roles".
+- **App administrator**: has every role in this app, lets existing users into it, gives and takes their roles, and creates app roles. They cannot create accounts, appoint other administrators, or see other apps.
+
+An app administrator does this from the start page, "People and roles" next to the app.
 
 Changes count from the next request on.
 

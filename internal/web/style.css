@@ -70,6 +70,7 @@ code { overflow-wrap: anywhere; }
 fieldset { border: 1px solid var(--line); border-radius: var(--radius-small); margin: 0 0 1rem; padding: .6rem 1rem .75rem; min-width: 0; }
 legend { font-weight: 600; padding: 0 .35rem; }
 .check { display: flex; gap: .65rem; align-items: baseline; font-weight: 400; margin: 0; padding: .35rem 0; cursor: pointer; }
+.check.lead { border-top: 1px solid var(--line); margin-top: .4rem; padding-top: .65rem; }
 .check input { flex: none; width: 1.05rem; height: 1.05rem; transform: translateY(.15rem); }
 .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 0 1rem; align-items: start; }
 
@@ -118,6 +119,10 @@ form details > div { padding: .5rem 1.5rem 1.25rem; }
 .apps a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
 .apps a:focus-visible { outline: 0; }
 .apps a:focus-visible::after { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.apps .more { position: relative; z-index: 1; width: fit-content; margin: .8rem 0 0; }
+.apps .more a::after { content: none; }
+.apps .more a:focus-visible { outline: 3px solid var(--accent); }
 
 /* Tables: stacked into cards when their own width is small */
 .table { overflow-x: auto; container-type: inline-size; }

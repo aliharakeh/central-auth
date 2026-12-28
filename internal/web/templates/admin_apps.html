@@ -2,10 +2,10 @@
 {{template "sync" .Data.Sync}}
 <section><p>Start the app on the server yourself, then add it here. It opens only after a login, for people who have a role in it.</p>
 {{if .Data.Apps}}<div class="table" role="region" aria-label="Protected apps" tabindex="0"><table>
-<thead><tr><th scope="col">App</th><th scope="col">Key</th><th scope="col">Address</th><th scope="col">Runs at</th><th scope="col">Path rules</th></tr></thead>
+<thead><tr><th scope="col">App</th><th scope="col">Key</th><th scope="col">Address</th><th scope="col">Runs at</th><th scope="col">Path rules</th><th scope="col">People</th></tr></thead>
 <tbody>{{range .Data.Apps}}<tr><th scope="row">{{if .Managed}}<a href="/admin/apps/{{.Key}}">{{.Name}}</a>{{else}}{{.Name}} <span class="muted">(config file)</span>{{end}}</th>
 <td data-label="Key">{{.Key}}</td><td data-label="Address"><a href="{{url .}}/">{{url .}}</a></td><td data-label="Runs at">{{.Upstream}}</td>
-<td data-label="Path rules">{{range .Rules}}{{.Path}} needs {{join .Roles}}. {{else}}none{{end}}</td></tr>{{end}}</tbody>
+<td data-label="Path rules">{{range .Rules}}{{.Path}} needs {{join .Roles}}. {{else}}none{{end}}</td><td data-label="People"><a href="/admin/apps/{{.Key}}/people" aria-label="People in {{.Name}}">Manage</a></td></tr>{{end}}</tbody>
 </table></div>{{else}}<p class="empty">No apps yet.</p>{{end}}</section>
 <p><a class="button" href="/admin/apps/new">Add an app</a></p>
 {{end}}

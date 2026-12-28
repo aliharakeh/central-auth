@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	post("/admin/apps/{key}/delete", s.adminRemoveApp)
 	post("/admin/apply", s.adminApply)
 	get("/admin/audit", s.adminAudit)
+	s.peopleRoutes(mux)
 }
 
 // admin admits only auth admins from allowed networks. Others get a 404.
@@ -109,9 +111,9 @@ var notices = map[string]string{
 	"unlocked": "Login delays cleared.",
 	"ended":    "Sessions ended.",
 	"created":  "Role created.",
-	"app":      "App saved. Give people a role on their user page to let them in.",
+	"app":      "App saved. Auth admins can open it. Give others a role in it to let them in.",
 	"checking": "Checking again. Reload this page in a moment.",
-	"removed":  "App removed. Its roles are kept, in case you add it again.",
+	"removed":  "App removed. Its roles and people are kept, in case you add it again.",
 }
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, sess *store.Session, name, title, section string, data any, err error) {
@@ -202,46 +204,73 @@ func (s *Server) withUser(h userHandler) handler {
 	}
 }
 
-type roleChoice struct {
-	store.Role
-	Held bool
-}
 type roleGroup struct {
 	Name  string
-	Roles []roleChoice
+	App   string
+	Roles []store.Role
 }
 
 // groups arranges roles by app, general roles first.
-func (s *Server) groups(all []store.Role, held map[int64]bool) []roleGroup {
+func (s *Server) groups(all []store.Role) []roleGroup {
 	var out []roleGroup
 	add := func(app, name string) {
-		g := roleGroup{Name: name}
+		g := roleGroup{Name: name, App: app}
 		for _, role := range all {
 			if role.App == app {
-				g.Roles = append(g.Roles, roleChoice{role, held[role.ID]})
+				g.Roles = append(g.Roles, role)
 			}
 		}
 		out = append(out, g)
 	}
-	add("", "General (every app)")
+	add("", "General roles, for every app")
 	for _, a := range s.cfg().Apps {
-		add(a.Key, a.Name)
+		add(a.Key, "Only in "+a.Name)
 	}
 	return out
 }
 
-func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
-	all, err1 := s.st.Roles()
-	mine, err2 := s.st.UserRoles(u.ID)
-	links, err3 := s.appLinks(u.ID)
-	sessions, err4 := s.st.Sessions(u.ID)
-	held := map[int64]bool{}
-	for _, role := range mine {
-		held[role.ID] = true
+// userApp is one app on a user's page.
+type userApp struct {
+	App            config.App
+	Grant          store.Grant
+	General, Roles []store.Role
+	Access         store.Access
+}
+
+func (s *Server) userApps(userID int64) ([]userApp, error) {
+	all, err := s.st.Roles()
+	if err != nil {
+		return nil, err
 	}
-	s.adminPage(w, r, sess, "admin_user", u.Username, "users", map[string]any{
-		"U": u, "Groups": s.groups(all, held), "Access": links, "Sessions": sessions,
-	}, errors.Join(err1, err2, err3, err4))
+	var out []userApp
+	for _, a := range s.cfg().Apps {
+		g, err := s.st.Grant(userID, a.Key)
+		if err != nil {
+			return nil, err
+		}
+		access, err := s.st.Access(userID, a.Key)
+		if err != nil {
+			return nil, err
+		}
+		ua := userApp{App: a, Grant: g, Access: access}
+		for _, role := range all {
+			switch role.App {
+			case "":
+				ua.General = append(ua.General, role)
+			case a.Key:
+				ua.Roles = append(ua.Roles, role)
+			}
+		}
+		out = append(out, ua)
+	}
+	return out, nil
+}
+
+func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
+	apps, err1 := s.userApps(u.ID)
+	sessions, err2 := s.st.Sessions(u.ID)
+	s.adminPage(w, r, sess, "admin_user", u.Username, "users",
+		map[string]any{"U": u, "Apps": apps, "Sessions": sessions}, errors.Join(err1, err2))
 }
 
 func (s *Server) adminDeletePage(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
@@ -271,7 +300,7 @@ func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *s
 		err = s.st.ClearAttempts("user:"+k, "device:"+k+":%", fmt.Sprintf("confirm:%d", u.ID))
 	case "roles":
 		event = "roles_changed"
-		detail, err = s.saveRoles(u.ID, r.PostForm["role"])
+		detail, err = s.saveGrants(u.ID, r.PostForm)
 	case "reset":
 		plain, hash, e := tempPassword(r.Context())
 		if e == nil {
@@ -302,28 +331,34 @@ func roleLabel(r store.Role) string {
 	return r.App + ":" + r.Name
 }
 
-func (s *Server) saveRoles(userID int64, picked []string) (string, error) {
-	all, err := s.st.Roles()
-	if err != nil {
-		return "", err
-	}
-	want := map[string]bool{}
-	for _, p := range picked {
-		want[p] = true
-	}
-	var ids []int64
-	var names []string
-	for _, role := range all {
-		if want[strconv.FormatInt(role.ID, 10)] {
-			ids = append(ids, role.ID)
-			names = append(names, roleLabel(role))
+// saveGrants stores the roles ticked on a user's page. The form names each app
+// it showed, so an app that was added in the meantime is left alone.
+func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
+	var grants []store.Grant
+	var now []string
+	for _, a := range s.cfg().Apps {
+		if !slices.Contains(form["app"], a.Key) {
+			continue
 		}
+		can, err := s.appRoles(a.Key)
+		if err != nil {
+			return "", err
+		}
+		var ticked []string
+		for _, v := range form["role"] {
+			if id, ok := strings.CutPrefix(v, a.Key+":"); ok {
+				ticked = append(ticked, id)
+			}
+		}
+		ids, names := picked(can, ticked)
+		g := store.Grant{App: a.Key, RoleIDs: ids, Admin: slices.Contains(form["app_admin"], a.Key)}
+		if g.Admin {
+			names = append(names, "(app administrator)")
+		}
+		grants = append(grants, g)
+		now = append(now, a.Key+" now: "+orNone(names))
 	}
-	detail := "now: " + strings.Join(names, ", ")
-	if len(names) == 0 {
-		detail = "now: none"
-	}
-	return detail, s.st.SetUserRoles(userID, ids)
+	return strings.Join(now, "; "), s.st.SetGrants(userID, grants)
 }
 
 func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -353,11 +388,15 @@ func (s *Server) adminEndAll(w http.ResponseWriter, r *http.Request, sess *store
 func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	all, err := s.st.Roles()
 	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles",
-		map[string]any{"Groups": s.groups(all, nil), "Apps": s.cfg().Apps}, err)
+		map[string]any{"Groups": s.groups(all), "Apps": s.cfg().Apps}, err)
 }
 
 func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	app, name := r.PostFormValue("app"), strings.TrimSpace(r.PostFormValue("name"))
+	s.createRole(w, r, sess, r.PostFormValue("app"), "/admin/roles")
+}
+
+func (s *Server) createRole(w http.ResponseWriter, r *http.Request, sess *store.Session, app, back string) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
 	err := store.ErrInvalid
 	if config.NameRE.MatchString(name) && (app == "" || s.cfg().App(app) != nil) {
 		err = s.st.CreateRole(app, name, clip(r.PostFormValue("description")))
@@ -367,7 +406,7 @@ func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *s
 		return
 	}
 	s.audit(r, sess.User.Username, "role_created", roleLabel(store.Role{App: app, Name: name}), "")
-	redirect(w, r, "/admin/roles?ok=created")
+	redirect(w, r, back+"?ok=created")
 }
 
 func clip(d string) string {
@@ -393,17 +432,25 @@ func (s *Server) role(id int64) (store.Role, error) {
 
 func (s *Server) adminRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	role, err := s.role(pathID(r))
+	s.rolePage(w, r, sess, role, err, fmt.Sprintf("/admin/roles/%d", role.ID))
+}
+
+func (s *Server) rolePage(w http.ResponseWriter, r *http.Request, sess *store.Session, role store.Role, err error, base string) {
 	if err != nil {
 		s.problem(w, r, sess, err)
 		return
 	}
 	holders, err := s.st.RoleHolders(role.ID)
 	s.adminPage(w, r, sess, "admin_role", "Role "+roleLabel(role), "roles",
-		map[string]any{"Role": role, "Holders": holders}, err)
+		map[string]any{"Role": role, "Holders": holders, "Base": base}, err)
 }
 
 func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	role, err := s.role(pathID(r))
+	s.changeRole(w, r, sess, role, err, "/admin/roles")
+}
+
+func (s *Server) changeRole(w http.ResponseWriter, r *http.Request, sess *store.Session, role store.Role, err error, back string) {
 	event, ok := "", ""
 	if err == nil {
 		switch r.PathValue("action") {
@@ -420,7 +467,7 @@ func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *s
 		return
 	}
 	s.audit(r, sess.User.Username, event, roleLabel(role), "")
-	redirect(w, r, "/admin/roles?ok="+ok)
+	redirect(w, r, back+"?ok="+ok)
 }
 
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, sess *store.Session) {

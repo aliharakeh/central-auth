@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -167,13 +168,89 @@ func TestSeedKeepsDeletedRolesDeleted(t *testing.T) {
 	s, _ := open(t)
 	s.Seed([]string{"one"})
 	roles, _ := s.Roles()
-	if len(roles) != 5 {
+	if len(roles) != 3 {
 		t.Fatalf("%d starting roles", len(roles))
 	}
 	s.DeleteRole(roles[0].ID)
 	s.Seed([]string{"one"})
-	if roles, _ = s.Roles(); len(roles) != 4 {
+	if roles, _ = s.Roles(); len(roles) != 2 {
 		t.Error("deleted role came back")
+	}
+}
+
+// Databases from before roles were given per app.
+func TestMigration(t *testing.T) {
+	s, _ := open(t)
+	u, plain := addUser(t, s, "user", false), addUser(t, s, "plain", false)
+	if _, err := s.db.Exec(`INSERT INTO meta(key) VALUES('seeded:'),('seeded:one'),('seeded:two');
+		INSERT INTO roles(id,app,name,description) VALUES(1,'','admin',''),(2,'','staff',''),(3,'one','viewer',''),(4,'one','editor',''),
+			(5,'two','viewer','reads the shop'),(6,'one','auditor',''),(7,'gone','auditor','');
+		CREATE TABLE user_roles(user_id INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY(user_id, role_id)) WITHOUT ROWID;`); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []int{2, 4, 6, 7} {
+		if _, err := s.db.Exec(`INSERT INTO user_roles VALUES(?,?)`, u.ID, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO user_roles VALUES(?,5)`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id int64, app, want string) {
+		t.Helper()
+		if a, err := s.Access(id, app); err != nil || strings.Join(a.Roles(), ",") != want {
+			t.Errorf("roles in %s: %v %v, want %s", app, a, err, want)
+		}
+	}
+	for range 2 { // a second start changes nothing
+		if err := s.Seed([]string{"one", "two"}); err != nil {
+			t.Fatal(err)
+		}
+		check(u.ID, "one", "editor,staff,auditor")
+		check(u.ID, "two", "staff")
+		check(u.ID, "gone", "auditor")
+		check(u.ID, "later", "")
+		check(plain.ID, "one", "")
+		check(plain.ID, "two", "viewer")
+		roles, _ := s.Roles()
+		var names []string
+		for _, r := range roles {
+			names = append(names, r.App+":"+r.Name)
+		}
+		if got := strings.Join(names, " "); got != ":admin :editor :manager :staff :viewer gone:auditor one:auditor two:viewer" {
+			t.Error("roles:", got)
+		}
+	}
+}
+
+func TestGrantsStayInTheirApp(t *testing.T) {
+	s, _ := open(t)
+	if err := errors.Join(s.Seed([]string{"one", "two"}), s.CreateRole("two", "secret", "")); err != nil {
+		t.Fatal(err)
+	}
+	u := addUser(t, s, "user", false)
+	roles, _ := s.Roles()
+	general, secret := roles[0].ID, roles[len(roles)-1].ID
+	if err := s.SetRoles(u.ID, "one", []int64{general, secret}); !errors.Is(err, ErrInvalid) {
+		t.Error("role of another app:", err)
+	}
+	if a, _ := s.Access(u.ID, "one"); a.Allowed() {
+		t.Error("a refused change was half saved")
+	}
+	if err := s.SetGrants(u.ID, []Grant{{App: "two", RoleIDs: []int64{secret}, Admin: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRoles(u.ID, "two", nil); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := s.Access(u.ID, "two"); !a.AppAdmin || a.AuthAdmin {
+		t.Error("changing roles changed the app administrator")
+	}
+	if a, _ := s.Access(u.ID, "one"); a.Allowed() {
+		t.Error("administrator of the wrong app")
+	}
+	if _, err := s.Access(999, "one"); !errors.Is(err, ErrNotFound) {
+		t.Error("access of a missing user:", err)
 	}
 }
 

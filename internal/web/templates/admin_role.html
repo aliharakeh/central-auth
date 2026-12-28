@@ -1,8 +1,9 @@
 {{define "body"}}{{$r := .Data.Role}}
-<section class="slim"><h2>Description</h2><form method="post" action="/admin/roles/{{$r.ID}}/describe">
+<section class="slim"><h2>Description</h2><form method="post" action="{{.Data.Base}}/describe">
 <div class="field"><label for="description">Description</label><input id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off"></div>
 <button>Save description</button></form></section>
 <section class="slim"><h2>Delete this role</h2>
-{{if .Data.Holders}}<p>These users will lose it immediately:</p><ul>{{range .Data.Holders}}<li><a href="/admin/users/{{.ID}}">{{.Username}}</a></li>{{end}}</ul>{{else}}<p>No user has this role.</p>{{end}}
-<form method="post" action="/admin/roles/{{$r.ID}}/delete"><button class="danger">Delete role {{$r.Name}}</button></form></section>
+{{if .Data.Holders}}<p>These users will lose it immediately:</p><ul>{{range .Data.Holders}}<li>{{if $.Admin}}<a href="/admin/users/{{.ID}}">{{.Username}}</a>{{else}}{{.Username}}{{end}}{{if not $r.App}} in {{.App}}{{end}}</li>{{end}}</ul>{{else}}<p>Nobody was given this role.</p>{{end}}
+<form method="post" action="{{.Data.Base}}/delete"><button class="danger">Delete role {{$r.Name}}</button></form></section>
+{{with $r.App}}<p><a href="/admin/apps/{{.}}/people">All roles and people of this app</a></p>{{end}}
 {{end}}

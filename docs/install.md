@@ -271,7 +271,7 @@ of its own. Then open the dashboard, **Apps**, **Add an app**, and enter:
 | Local address | `http://localhost:8765`, or only `8765` |
 
 That gives `https://203.0.113.10/app1`, behind the login. Then open **Users** and
-give people a role in the app, because nobody can open it before that. This works
+give people a role in the app, because only auth admins can open it before that. This works
 the same with a domain. "More settings" has a hostname of its own for the app,
 cookies, upload size and rules for parts of it.
 
@@ -333,7 +333,8 @@ sudo central-auth apply && sudo systemctl restart central-auth
 |---|---|
 | Add an app, from this server, Docker or another machine | Dashboard, Apps, "Add an app". Details: [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
 | Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
-| Add a user | Dashboard, Users, "Create a user". Pass on the temporary password, then tick their roles |
+| Add a user | Dashboard, Users, "Create a user". Pass on the temporary password, then tick their roles in each app |
+| Let someone manage the people of one app | Dashboard, the user's page, "App administrator" under that app |
 | Limit the dashboard to a VPN | Set `admin_allow_cidrs` and apply |
 | Forgotten password | Dashboard, the user's page, "Reset password" |
 | Locked out of the dashboard | `sudo -u central-auth central-auth admin recover NAME` |

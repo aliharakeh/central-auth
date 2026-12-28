@@ -1,10 +1,11 @@
 {{define "body"}}
+<p>You give roles per app, on the page of a user or of an app. General roles can be given in every app, the others only in their own. Auth admins have every role.</p>
 <details><summary>Create a role</summary>
 <form method="post" action="/admin/roles"><div class="row">
-<div class="field"><label for="app">Applies to</label><select id="app" name="app"><option value="">Every app (general)</option>{{range .Data.Apps}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></div>
+<div class="field"><label for="app">Applies to</label><select id="app" name="app"><option value="">Every app (general role)</option>{{range .Data.Apps}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></div>
 <div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required></div>
 <div class="field"><label for="description">Description (optional)</label><input id="description" name="description" maxlength="200" autocomplete="off"></div></div>
-<p class="hint field" id="name-hint">Names use lowercase letters, digits and dashes, and can't be changed later. A general role opens every app.</p>
+<p class="hint field" id="name-hint">Names use lowercase letters, digits and dashes, and can't be changed later. Creating a role gives it to nobody.</p>
 <button>Create role</button></form></details>
 {{range $i, $g := .Data.Groups}}<section><h2 id="g{{$i}}">{{$g.Name}}</h2>
 {{if $g.Roles}}<div class="table" role="region" aria-labelledby="g{{$i}}" tabindex="0"><table>

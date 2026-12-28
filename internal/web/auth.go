@@ -283,6 +283,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 
 type appLink struct {
 	Name, URL string
+	Manage    string // where to manage its people, for those who may
 	Access    store.Access
 }
 
@@ -293,7 +294,7 @@ func (s *Server) appLinks(userID int64) ([]appLink, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, appLink{a.Name, s.cfg().AppURL(a) + "/", access})
+		out = append(out, appLink{Name: a.Name, URL: s.cfg().AppURL(a) + "/", Access: access, Manage: peopleURL(a)})
 	}
 	return out, nil
 }
@@ -306,6 +307,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request, sess *store.Sessio
 	}
 	var open []appLink
 	for _, l := range links {
+		if !l.Access.All() || !s.cfg().AdminAllowed(clientIP(r)) {
+			l.Manage = ""
+		}
 		if l.Access.Allowed() {
 			open = append(open, l)
 		}
@@ -540,7 +544,7 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Auth-User", sess.User.Username)
 	h.Set("X-Auth-App", app.Key)
 	h.Set("X-Auth-General-Roles", strings.Join(access.General, ","))
-	h.Set("X-Auth-App-Roles", strings.Join(access.App, ","))
+	h.Set("X-Auth-App-Roles", strings.Join(access.Roles(), ","))
 	w.WriteHeader(http.StatusOK)
 }
 

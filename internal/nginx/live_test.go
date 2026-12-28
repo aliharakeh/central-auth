@@ -45,6 +45,20 @@ func (l *live) must(err error) {
 	}
 }
 
+// viewer lets a user into the apps.
+func (l *live) viewer(userID int64, apps ...string) {
+	l.t.Helper()
+	roles, err := l.st.Roles()
+	l.must(err)
+	for _, r := range roles {
+		if r.App == "" && r.Name == "viewer" {
+			for _, app := range apps {
+				l.must(l.st.SetRoles(userID, app, []int64{r.ID}))
+			}
+		}
+	}
+}
+
 // cookie signs lina in to an app that has its own host.
 func (l *live) cookie(key string) string {
 	l.t.Helper()
@@ -142,15 +156,7 @@ func start(t *testing.T, authHost string, apps func(upstream string) []config.Ap
 	id, err := st.CreateUser("lina", hash, false, time.Hour)
 	must(err)
 	must(st.SetPassword(id, hash, 0))
-	roles, err := st.Roles()
-	must(err)
-	var ids []int64
-	for _, r := range roles {
-		if (r.App == "one" || r.App == "two") && r.Name == "viewer" {
-			ids = append(ids, r.ID)
-		}
-	}
-	must(st.SetUserRoles(id, ids))
+	l.viewer(id, "one", "two")
 	u, err := st.UserByID(id)
 	must(err)
 	central, err := st.CreateSession(u, "127.0.0.1", "test")
@@ -276,15 +282,7 @@ func TestLiveIP(t *testing.T) {
 	})
 	u, err := l.st.UserByName("lina")
 	l.must(err)
-	roles, err := l.st.Roles()
-	l.must(err)
-	var ids []int64
-	for _, r := range roles {
-		if r.App == "one" && r.Name == "viewer" || r.App == "two" && r.Name == "viewer" || r.App == "four" && r.Name == "viewer" {
-			ids = append(ids, r.ID)
-		}
-	}
-	l.must(l.st.SetUserRoles(u.ID, ids))
+	l.viewer(u.ID, "one", "two", "four")
 	in := "__Host-ca_session=" + l.token
 	html := []string{"Accept", "text/html"}
 

@@ -30,11 +30,14 @@ hashes of tokens.
 | Script injection | Escaped templates, no JavaScript, strict Content-Security-Policy |
 | Unattended admin browser | Dashboard changes ask for the password again after 10 minutes |
 | Hacked login service taking over the server | It has no network and no rights over NGINX. It only writes a list of apps. `central-auth apply` checks that list again as root and accepts only plain names, paths and loopback addresses |
+| App administrator reaching further | Their pages check the app in the address on every request, and accept only general roles and roles of that app. They cannot create accounts, reset passwords or appoint anyone |
 | Service or database failure | Every error denies access |
 
 ## Limits
 
 - An auth-admin can put any port of this server behind the login and open it, also one that was meant to stay private, such as a database interface. Limit the dashboard with `admin_allow_cidrs` if you can.
+- Auth admins have every role in every app, so a stolen auth-admin session also opens the apps. Give people who only look after one app the app administrator's right instead.
+- An app administrator can find out whether a username exists, by letting it into their app. `admin_allow_cidrs` applies to their pages too.
 - There is no second factor. A phished or reused password works until it is reset.
 - A hacked app can misuse the sessions of people while they use it.
 - Apps with a `path` share one browser origin with each other, the login page and the dashboard. The server still checks roles per app, but browsers do not separate the apps: a script in one hacked app can act in the others, and in the dashboard, as the person who has it open. It can also show a convincing login form. NGINX keeps such apps from setting login cookies, clearing the browser's data or installing a service worker for the whole address. Use this only for apps you trust, and give apps their own hostnames once there is a domain.

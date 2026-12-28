@@ -1,5 +1,6 @@
 {{define "body"}}{{$f := .Data.Form}}
-{{if not .Data.New}}{{template "sync" .Data.Sync}}<p><a href="{{url .Data.App}}/">{{url .Data.App}}</a> leads to {{.Data.App.Upstream}}</p>{{end}}
+{{if not .Data.New}}{{template "sync" .Data.Sync}}<p><a href="{{url .Data.App}}/">{{url .Data.App}}</a> leads to {{.Data.App.Upstream}}</p>
+<p><a class="button quiet" href="/admin/apps/{{.Data.App.Key}}/people">People and roles</a></p>{{end}}
 <section class="wide"><form method="post" action="/admin/apps{{if not .Data.New}}/{{$f.Key}}{{end}}">
 <div class="field"><label for="name">App name</label><input id="name" name="name" maxlength="80" value="{{$f.Name}}" autocomplete="off" placeholder="app1" aria-describedby="name-hint" required>
 <p class="hint" id="name-hint">{{if .Data.New}}Also becomes the address: app1 opens at {{.Data.Origin}}/app1{{else}}Changing the name keeps the address.{{end}}</p></div>
@@ -19,6 +20,6 @@
 </div></details>
 <button>{{if .Data.New}}Add app{{else}}Save app{{end}}</button>
 </form></section>
-{{if not .Data.New}}<section class="wide"><h2>Remove this app</h2><p>Its address stops working. The app itself keeps running, and its roles are kept in case you add it again.</p>
+{{if not .Data.New}}<section class="wide"><h2>Remove this app</h2><p>Its address stops working. The app itself keeps running, and its roles and people are kept in case you add it again.</p>
 <form method="post" action="/admin/apps/{{$f.Key}}/delete"><button class="danger">Remove {{.Data.App.Name}}</button></form></section>{{end}}
 {{end}}

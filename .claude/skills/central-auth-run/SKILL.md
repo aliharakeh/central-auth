@@ -79,6 +79,7 @@ IP address and apps below paths.
 | `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
 | `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
+| `internal/web/people.go` | People and roles of one app, the only pages for app administrators |
 | `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates`, `style.css` | Pages, without JavaScript |
 | `internal/nginx` | NGINX file generator |
@@ -90,7 +91,7 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Any error must deny access.
 - Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
 - Keep cookies host-only (`__Host-`, no `Domain`).
-- Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt.
+- Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt. What app administrators may do goes into `peopleRoutes`, which checks the app in the address. Never widen it beyond that app.
 - Do not add JavaScript or inline styles. The Content-Security-Policy blocks them.
 - The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
 - `dev_http` is only for localhost names. Do not loosen that check.
