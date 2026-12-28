@@ -19,7 +19,7 @@ It builds the program, starts the service on ports 9100 and 9101 with a
 throwaway database, signs in, opens the dashboard, then removes everything. It
 ends with `smoke test passed`, or prints the failing step and the service log.
 On Windows, run it in Git Bash. To test an already built binary,
-pass its path as an argument.
+pass its path as an argument. Do not run it as root: the program refuses, and the test fails.
 
 ## Start it for the user
 
@@ -36,7 +36,10 @@ Data is kept in `dev.db` in the current directory. It may hold the user's
 accounts, so ask before deleting it. If the name already exists, or its
 password is lost, use `admin recover NAME`.
 
-Links to the protected apps do not work in this mode, because they need NGINX.
+Links to the protected apps do not work in this mode, because they need NGINX. To
+see the login with apps below paths, replace an app's `host` with a `path` such as
+`/app1` in a copy of the config. To develop an app itself, use `dev-proxy.py` from
+the `central-auth-connect-app` skill.
 
 ## Test a change
 

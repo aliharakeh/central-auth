@@ -77,7 +77,7 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | Symptom | Likely cause |
 |---|---|
 | Every app shows 500 | Service stopped, or NGINX cannot open the sockets. `www-data` must be in the `central-auth` group, and NGINX restarted afterwards |
-| 502 after login | The app itself is not running on its `upstream` port |
+| 502 after login | The app itself is not running on its `upstream` port. If it runs on another machine, its tunnel service is down: `systemctl status KEY-tunnel` |
 | "No access" after login | The user has no general role and no role in that app |
 | 403 on some pages | A path rule, or a request from another origin |
 | "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |

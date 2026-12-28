@@ -38,7 +38,8 @@ repository and ask it to "set up central-auth on my server".
 
 ## Use it in your apps
 
-An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
+The app can run on the same server, in Docker or on another machine, and can be
+your own or a ready-made one. An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
 from request headers. The [app guide](.claude/skills/central-auth-connect-app/SKILL.md)
 has code for Python and Node, a helper for testing on your computer, and the server steps.
 

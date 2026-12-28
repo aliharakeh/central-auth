@@ -1,6 +1,6 @@
 ---
 name: central-auth-setup
-description: Set up the central-auth login service itself on a new server, from an empty Ubuntu VPS to a working login page and dashboard, including installing Go, NGINX and certbot. Use when asked to install, deploy or set up the authentication service for the first time. Not for adding apps to a running service or operating one.
+description: Set up the central-auth login service itself on a new server, from an empty Ubuntu VPS to a working login page and dashboard, with a domain or only an IP address, including installing Go, NGINX and certbot. Use when asked to install, deploy or set up the authentication service for the first time. Not for adding apps to a running service or operating one.
 ---
 
 # Set up the central-auth service
@@ -15,6 +15,7 @@ adds what to ask, what to confirm and how to know that each step worked.
 | Is there a domain? Its login hostname, such as `auth.example.com`, or else the public IPv4 address | `auth_host`, DNS, certificate |
 | How do you reach the server: SSH address, a user with `sudo`? | Every server step |
 | Is the server new, or do other sites run on it? | See "Existing NGINX" |
+| Which apps come later, and where do they run: here, in Docker, on another machine? | Tells whether paths are enough. See `central-auth-connect-app` |
 | Email address for certificate notices? | certbot |
 | Username of the first admin? | `admin create` |
 | Dashboard open to everyone or only one network? | `admin_allow_cidrs` |

@@ -123,7 +123,27 @@ In the editor:
 2. Replace the two example apps with an empty list: `"apps": []`. Apps come later.
 3. If `cat /proc/net/if_inet6` says there is no such file, add `"disable_ipv6": true,`. Otherwise NGINX will not start.
 
-The rest can stay as it is:
+The file then looks like this:
+
+```json
+{
+  "auth_host": "203.0.113.10",
+  "database": "/var/lib/central-auth/auth.db",
+  "public_listen": "unix:/run/central-auth/public.sock",
+  "verify_listen": "unix:/run/central-auth/verify.sock",
+  "session_idle_minutes": 30,
+  "session_max_hours": 12,
+  "admin_allow_cidrs": [],
+  "tls": {
+    "certificate": "/etc/letsencrypt/live/central-auth/fullchain.pem",
+    "key": "/etc/letsencrypt/live/central-auth/privkey.pem",
+    "acme_webroot": "/var/www/letsencrypt"
+  },
+  "apps": []
+}
+```
+
+With a domain, only the first setting differs. All settings:
 
 | Setting | Meaning |
 |---|---|
@@ -228,6 +248,14 @@ your own. The dashboard is at `/admin` on the same address.
 Follow the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
 each app. It covers the app's code and, in its step 4, the server.
 
+| The app runs | How NGINX reaches it |
+|---|---|
+| On this server | It listens on `127.0.0.1` and a port of its own |
+| In Docker on this server | Its port is published as `127.0.0.1:8765:8765` |
+| On another machine | An SSH tunnel brings its port to `127.0.0.1` here |
+
+It can be your own app or a ready-made one. The guide has a section for each case.
+
 Without a domain, give each app a `path` instead of a `host`:
 
 ```json
@@ -268,7 +296,7 @@ roles stay, because they belong to `key`.
 
 | Task | How |
 |---|---|
-| Add an app | [App guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
+| Add an app, from this server, Docker or another machine | [App guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
 | Remove an app | Delete its entry from `apps` and apply |
 | Add a user | Dashboard, Users, "Create a user". Pass on the temporary password, then tick their roles |
 | Limit the dashboard to a VPN | Set `admin_allow_cidrs` and apply |

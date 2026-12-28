@@ -1,6 +1,6 @@
 ---
 name: central-auth-connect-app
-description: Put a new or existing web app behind the central-auth login, read the signed-in user and roles in the app, add sign-out, restrict parts by role, and register the app on the server. Use when building an app that should use the central login, adding or removing a protected app, or writing app code that needs to know who is logged in.
+description: Put a web app behind the central-auth login, whether it is your own or a ready-made one, and whether it runs on the login server, in Docker or on another machine. Read the signed-in user and roles in the app, add sign-out, restrict parts by role, and register the app on the server. Use when building an app that should use the central login, adding or removing a protected app, serving an app below a path on an IP address, or writing app code that needs to know who is logged in.
 ---
 
 # Connect an app to central-auth
@@ -22,6 +22,16 @@ Without a domain, or by choice, an app sits below a path on the address of the
 login instead: `https://203.0.113.10/reports`. Both work the same, except where
 this guide says otherwise.
 
+Where the app runs and who wrote it decide what there is to do:
+
+| The app | Do |
+|---|---|
+| Your own, on the login server | Steps 1 to 6 |
+| In Docker on the login server | The same, with "In Docker" in step 4 |
+| On another machine | The same, with "On another machine" in step 4 |
+| Ready-made, such as a wiki or a monitoring tool | "Ready-made apps" in place of steps 2 and 3 |
+| Only used by other programs on the server | Nothing. Let it listen on `127.0.0.1` and do not register it |
+
 Steps 1 to 3 happen in the app, step 4 on the server, step 5 in the dashboard.
 
 ## 1. Settle the basics
@@ -33,13 +43,14 @@ Choose these with the user:
 | Key | `reports` | Lowercase letters, digits, dashes, at most 32 characters. Permanent: roles are stored under it |
 | Hostname, or | `reports.example.com` | One per app. Two apps cannot share one. Keeps apps better separated, so prefer it if there is a domain |
 | Path | `/reports` | On the login's address, IP or domain. One level: letters, digits, `-` and `_`. Not `/admin`, `/login`, `/logout`, `/account`, `/authorize`, `/static` or `/verify` |
-| Port | `8770` | Free on the server |
+| Port | `8770` | Free on the login server. `sudo ss -ltnp` lists those in use |
+| Runs where? | Same server, Docker, another machine | Decides step 4.2 |
 | Own cookies? | no | Yes if the app or its framework uses sessions, CSRF cookies or preferences |
 | Restricted parts? | `/settings` for `manager` | Optional |
 
 The app must follow these rules:
 
-- **Listen on `127.0.0.1` only**, never `0.0.0.0`. Otherwise people can walk around the login and send their own headers. In Docker, publish the port as `127.0.0.1:8770:8770`.
+- **Listen on `127.0.0.1` only**, never `0.0.0.0`. Otherwise people can walk around the login and send their own headers. For Docker see step 4.
 - With a hostname, serve from its root, not from a sub-path. With a path, see "Apps below a path".
 - Do not use the paths `/.auth/` and `/_central_auth`. They belong to the login.
 - Remove any login page, password form or user registration of its own.
@@ -178,6 +189,31 @@ Do not add a "test user" switch to the app instead: if it is ever left on, anyon
 
 Test at least: no headers gives 403, a viewer cannot do what needs `editor`, and an editor can.
 
+### Ready-made apps
+
+An app whose code you cannot change works in one of two ways:
+
+- **It can take the user from a header.** Look in its documentation for "auth proxy", "reverse proxy authentication", "remote user" or "trusted header". Set the header name to `X-Auth-User`, and trust only requests from the address NGINX connects from: `127.0.0.1`, or in Docker the gateway of the container's network. Usernames arrive in lowercase. Roles are often not understood, so give them inside the app.
+- **It cannot.** Its own login stays, behind the central one. If the app offers it, switch its login off, but only if everybody with a role may do everything in it.
+
+Almost all of them need `"pass_cookies": true`. Below a path, look for a setting
+called "base path", "root URL", "sub-path" or "URL prefix". If the app then expects
+the path in the requests it receives, also set `"keep_path": true`. An app without
+such a setting usually does not work below a path. It needs a hostname, and with it a domain.
+
+`/.auth/logout` signs out centrally. The app's own sign-out button does not.
+
+### Programs that call the app
+
+The login is made for people with a browser. Webhooks, mobile apps and scripts from
+outside get a 401, and central-auth has no API keys and no unprotected paths.
+**Do not weaken the generated NGINX files for them.** Give such an endpoint its own
+port, its own NGINX site on another hostname, and its own check, such as a signature.
+
+Programs on the same server can call `http://127.0.0.1:8770` directly. That goes
+around the login, so they have to send `X-Auth-User` themselves. It also means that
+every program on the server is trusted.
+
 ## 4. Register the app on the server
 
 This needs `sudo` on the central-auth server. Without it, send the server's admin
@@ -186,8 +222,10 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
 
 1. **DNS:** the app's hostname must point to the server. Skip this if there is a wildcard record, or if the app has a path.
 
-2. **Run the app** as a service under its own user, not as `www-data` or `central-auth`.
-   For example `/etc/systemd/system/reports.service`:
+2. **Run the app** so that it answers on a loopback port of the login server.
+
+   **On the server itself**, run it as a service under its own user, not as
+   `www-data` or `central-auth`. For example `/etc/systemd/system/reports.service`:
 
    ```ini
    [Unit]
@@ -209,6 +247,68 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
    `sudo systemctl enable --now reports`, then check that
    `curl -i -H "X-Auth-User: test" http://127.0.0.1:8770/` answers.
 
+   **In Docker**, the app listens on `0.0.0.0` inside the container, and the
+   port is published on loopback only. Without `127.0.0.1:` in front, Docker opens
+   the port to the internet, even past `ufw`:
+
+   ```yaml
+   services:
+     reports:
+       build: .
+       restart: unless-stopped
+       ports: ["127.0.0.1:8770:8770"]
+   ```
+
+   **On another machine**, let the app listen on `127.0.0.1` there, and bring its
+   port over with an SSH tunnel. `upstream` accepts loopback addresses only,
+   because the headers that name the user must not cross a network unprotected.
+   On the login server:
+
+   ```sh
+   sudo useradd --system --create-home --home-dir /var/lib/app-tunnel --shell /usr/sbin/nologin app-tunnel
+   sudo -u app-tunnel mkdir -m 700 /var/lib/app-tunnel/.ssh
+   sudo -u app-tunnel ssh-keygen -t ed25519 -N '' -f /var/lib/app-tunnel/.ssh/id_ed25519
+   sudo cat /var/lib/app-tunnel/.ssh/id_ed25519.pub
+   ```
+
+   On the app's machine, make a user `app-tunnel` with the same `useradd` command,
+   and put the key on one line in `/var/lib/app-tunnel/.ssh/authorized_keys`, owned by
+   that user, with mode 600. This prefix allows the one port and nothing else:
+
+   ```text
+   restrict,port-forwarding,permitopen="127.0.0.1:8770",command="/usr/sbin/nologin" ssh-ed25519 AAAA...
+   ```
+
+   Back on the login server, connect once and compare the fingerprint it shows with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the app's machine:
+
+   ```sh
+   sudo -u app-tunnel ssh app-tunnel@APP_MACHINE
+   ```
+
+   "This account is currently not available" is the right answer. Then create
+   `/etc/systemd/system/reports-tunnel.service` and start it with
+   `sudo systemctl enable --now reports-tunnel`:
+
+   ```ini
+   [Unit]
+   Description=Tunnel to the reports app
+   Wants=network-online.target
+   After=network-online.target
+
+   [Service]
+   User=app-tunnel
+   ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8770:127.0.0.1:8770 app-tunnel@APP_MACHINE
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   The first port is the one on the login server and goes into `upstream`. The
+   second is the app's port on its own machine.
+
 3. **Add the entry** to `apps` in `/etc/central-auth/config.json`:
 
    ```json
@@ -222,7 +322,16 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
    ```
 
    For an app below a path, write `"path": "/reports"` in place of `host`. The
-   address in front of it is the `auth_host` at the top of the file.
+   address in front of it is the `auth_host` at the top of the file. Several apps
+   next to each other, with the path in different forms:
+
+   ```json
+   "apps": [
+     { "key": "reports", "name": "Reports", "path": "/reports", "upstream": "http://127.0.0.1:8770" },
+     { "key": "shop", "name": "Shop", "path": "/shop", "upstream": "http://127.0.0.1:8771",
+       "keep_path": true, "pass_cookies": true }
+   ]
+   ```
 
    | Field | Meaning |
    |---|---|
@@ -262,7 +371,8 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
    sudo -u central-auth central-auth doctor
    ```
 
-   `doctor` also reports an app that answers on a public address.
+   `doctor` also reports an app that answers on a public address of this server. It
+   cannot check another machine.
 
 ## 5. Give people access
 
@@ -279,14 +389,14 @@ Changes count from the next request on.
 
 - In a private window, the app's address leads to the login and back to the same page.
 - A user without a role sees "No access".
-- `curl -i https://reports.example.com/ -H "X-Auth-User: admin"` answers 401, not the app.
-- From another computer, `http://SERVER_IP:8770` does not answer.
+- `curl -i https://reports.example.com/ -H "X-Auth-User: admin"` answers 401, not the app. Below a path: `curl -i https://203.0.113.10/reports/ -H "X-Auth-User: admin"`.
+- From another computer, `http://SERVER_IP:8770` does not answer. If the app runs on another machine, check that machine's address too.
 
 | Symptom | Likely cause |
 |---|---|
 | Browser warns about the certificate | The hostname is not on it. Do step 4.5 |
 | No styles or images, or links lead to "Page not found" | The app is below a path and does not use it. See "Apps below a path" |
-| 502 | The app is not running, or listens on another port |
+| 502 | The app is not running, or listens on another port. For another machine, check `systemctl status reports-tunnel` |
 | "No access" | The user has no role in this app |
 | 403 on some pages only | A path rule, the app's own role check, or a request from another hostname |
 | Users lose their settings, or forms fail with a CSRF error | The app needs `"pass_cookies": true` |
