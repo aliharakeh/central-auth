@@ -2,8 +2,11 @@
 Description=Central authentication service
 After=local-fs.target
 Before=nginx.service
+# Every app depends on this service, so never give up restarting it.
+StartLimitIntervalSec=0
 
 [Service]
+Type=notify
 ExecStart=/usr/local/bin/central-auth -config /etc/central-auth/config.json serve
 User=central-auth
 Group=central-auth

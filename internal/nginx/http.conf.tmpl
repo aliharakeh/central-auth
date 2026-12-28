@@ -6,10 +6,18 @@
 # Then request one certificate for all hosts:
 #   certbot certonly --webroot -w {{.C.TLS.ACMEWebroot}} --cert-name central-auth \
 #     {{range $i, $h := .Hosts}}{{if $i}} {{end}}-d {{$h}}{{end}}
+{{- if .LongHost}}
+
+# A hostname is too long for the default of 64. If NGINX reports a duplicate,
+# remove the line from your nginx.conf.
+server_names_hash_bucket_size 512;
+{{- end}}
 
 server {
     listen 80;
+{{- if not .C.DisableIPv6}}
     listen [::]:80;
+{{- end}}
     server_name {{join .Hosts " "}};
     server_tokens off;
 
@@ -26,7 +34,9 @@ server {
 # Any other hostname: close the connection without an answer.
 server {
     listen 80 default_server;
+{{- if not .C.DisableIPv6}}
     listen [::]:80 default_server;
+{{- end}}
     server_name _;
     return 444;
 }

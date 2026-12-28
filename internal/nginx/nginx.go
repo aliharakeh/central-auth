@@ -6,6 +6,7 @@ import (
 	"bytes"
 	_ "embed"
 	"errors"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -32,10 +33,12 @@ func Render(c *config.Config) (map[string]string, error) {
 		return nil, errors.New("tls.certificate, tls.key and tls.acme_webroot are required")
 	}
 	hosts := []string{c.AuthHost}
+	longHost := len(c.AuthHost) > 40
 	for _, a := range c.Apps {
 		hosts = append(hosts, a.Host)
+		longHost = longHost || len(a.Host) > 40
 	}
-	funcs := template.FuncMap{"join": strings.Join}
+	funcs := template.FuncMap{"join": strings.Join, "quote": regexp.QuoteMeta}
 	out := map[string]string{}
 	for name, text := range map[string]string{HTTPFile: httpTmpl, HTTPSFile: httpsTmpl} {
 		t, err := template.New(name).Funcs(funcs).Parse(text)
@@ -43,7 +46,7 @@ func Render(c *config.Config) (map[string]string, error) {
 			return nil, err
 		}
 		var b bytes.Buffer
-		if err := t.Execute(&b, map[string]any{"C": c, "Hosts": hosts}); err != nil {
+		if err := t.Execute(&b, map[string]any{"C": c, "Hosts": hosts, "LongHost": longHost}); err != nil {
 			return nil, err
 		}
 		out[name] = b.String()

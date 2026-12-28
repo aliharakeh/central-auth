@@ -1,85 +1,261 @@
 ---
 name: central-auth-connect-app
-description: Put a web app behind the central-auth login, read the signed-in user and roles in that app, add sign-out, or restrict parts of an app by role. Use when adding or removing a protected app, editing the apps section of config.json, or writing app code that needs to know who is logged in.
+description: Put a new or existing web app behind the central-auth login, read the signed-in user and roles in the app, add sign-out, restrict parts by role, and register the app on the server. Use when building an app that should use the central login, adding or removing a protected app, or writing app code that needs to know who is logged in.
 ---
 
 # Connect an app to central-auth
 
-The app needs no login code. NGINX checks each request with central-auth and
-passes it on with headers that say who the user is.
+central-auth is a login service that runs with NGINX in front of web apps. An app
+needs **no login code, no password storage and no user table**: NGINX checks each
+request and passes it on with headers that say who the user is.
 
-## 1. Check the app fits
+This folder is self-contained. To use it in an app's own repository, copy the
+whole folder to `.claude/skills/central-auth-connect-app/` there.
 
-- It must listen on loopback only, such as `127.0.0.1:8765`. Otherwise people can bypass the login.
-- It needs its own hostname. Two apps cannot share one.
-- **It must not need its own cookies.** The generated NGINX config removes every cookie before a request reaches the app. If the app uses cookies, stop and tell the user: this needs a change to central-auth first.
-- The paths `/.auth/` and `/_central_auth` on its hostname are reserved.
-
-## 2. Add it to the config
-
-Add an entry to `apps` in the server's `config.json`:
-
-```json
-{
-  "key": "reports",
-  "name": "Reports",
-  "host": "reports.example.com",
-  "upstream": "http://127.0.0.1:8770",
-  "upstream_host": "127.0.0.1",
-  "max_body_mb": 100,
-  "rules": [{ "path": "/settings", "roles": ["manager", "admin"] }]
-}
+```text
+browser -> https://reports.example.com -> NGINX -> app on 127.0.0.1:8770
+                                            |
+                                            +-> central-auth: who is this, which roles?
 ```
 
-| Field | Meaning |
-|---|---|
-| `key` | Permanent id: lowercase letters, digits, dashes. Roles are stored under it, so renaming it loses them |
-| `name` | Shown to users. Defaults to `key` |
-| `host` | Public hostname |
-| `upstream` | `http://`, a loopback IP and a port, with no path |
-| `upstream_host` | `Host` header sent to the app. Defaults to `host`. Set it if the app only accepts certain hosts |
-| `max_body_mb` | Largest upload. Defaults to 100 |
-| `rules` | Optional. Requests below `path` need one of `roles`, general or app |
+Steps 1 to 3 happen in the app, step 4 on the server, step 5 in the dashboard.
 
-Unknown fields are rejected. The new app starts with the roles `viewer`,
-`editor` and `manager`.
+## 1. Settle the basics
 
-To apply it, follow "Apply a config change" in the `central-auth-operate`
-skill. The new hostname also needs DNS and a place on the certificate.
+Choose these with the user:
 
-## 3. Read the user in the app
+| Value | Example | Rules |
+|---|---|---|
+| Key | `reports` | Lowercase letters, digits, dashes, at most 32 characters. Permanent: roles are stored under it |
+| Hostname | `reports.example.com` | One per app. Two apps cannot share one |
+| Port | `8770` | Free on the server |
+| Own cookies? | no | Yes if the app or its framework uses sessions, CSRF cookies or preferences |
+| Restricted parts? | `/settings` for `manager` | Optional |
+
+The app must follow these rules:
+
+- **Listen on `127.0.0.1` only**, never `0.0.0.0`. Otherwise people can walk around the login and send their own headers. In Docker, publish the port as `127.0.0.1:8770:8770`.
+- Serve from the root of its hostname, not from a sub-path.
+- Do not use the paths `/.auth/` and `/_central_auth`. They belong to the login.
+- Remove any login page, password form or user registration of its own.
+
+## 2. Read the user in the app
+
+Every request that reaches the app carries:
 
 | Header | Example | Notes |
 |---|---|---|
-| `X-Auth-User` | `lina` | Lowercase username |
-| `X-Auth-App` | `reports` | The app's `key` |
-| `X-Auth-General-Roles` | `staff` | Comma-separated, missing if none |
-| `X-Auth-App-Roles` | `editor,viewer` | Comma-separated, missing if none. Only this app's roles |
+| `X-Auth-User` | `lina` | Lowercase username. Use it as the user's id |
+| `X-Auth-App` | `reports` | The app's key |
+| `X-Auth-General-Roles` | `staff` | Roles that count in every app. Comma-separated, missing if none |
+| `X-Auth-App-Roles` | `editor,viewer` | Roles in this app only. Comma-separated, missing if none |
 
-Python example:
+Refuse requests without `X-Auth-User`, and check roles before sensitive actions.
+
+Python (Flask):
 
 ```python
-def roles(headers):
-    names = headers.get("X-Auth-General-Roles", "") + "," + headers.get("X-Auth-App-Roles", "")
-    return {n for n in names.split(",") if n}
+from flask import Flask, abort, g, request
 
-if not roles(self.headers) & {"manager", "admin"}:
-    self.send_error(403)
+app = Flask(__name__)
+
+@app.before_request
+def identify():
+    g.user = request.headers.get("X-Auth-User")
+    if not g.user:
+        abort(403)
+    names = request.headers.get("X-Auth-General-Roles", "") + "," + request.headers.get("X-Auth-App-Roles", "")
+    g.roles = {n for n in names.split(",") if n}
+
+def require(*roles):
+    if not g.roles & set(roles):
+        abort(403)
+
+@app.get("/")
+def home():
+    return {"user": g.user, "roles": sorted(g.roles)}
+
+@app.post("/reports")
+def create():
+    require("editor", "manager")
+    return {"created_by": g.user}
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=8770)
 ```
 
+Node (Express):
+
+```js
+const express = require("express");
+const app = express();
+
+app.use((req, res, next) => {
+  req.user = req.get("X-Auth-User");
+  if (!req.user) return res.sendStatus(403);
+  const names = [req.get("X-Auth-General-Roles"), req.get("X-Auth-App-Roles")];
+  req.roles = new Set(names.join(",").split(",").filter(Boolean));
+  next();
+});
+
+const requireRole = (...roles) => (req, res, next) =>
+  roles.some((r) => req.roles.has(r)) ? next() : res.sendStatus(403);
+
+app.get("/", (req, res) => res.json({ user: req.user, roles: [...req.roles].sort() }));
+app.post("/reports", requireRole("editor", "manager"), (req, res) => res.json({ created_by: req.user }));
+
+app.listen(8770, "127.0.0.1");
+```
+
+In any other language, do the same: one check in front of every route.
+
 - Compare whole role names. A substring check would treat `non-admin` as `admin`.
-- Refuse the request if `X-Auth-User` is missing.
-- Check sensitive actions in the app itself. Path rules are meant for broad sections.
-- The headers are only trustworthy because NGINX overwrites them, so step 1's loopback rule matters.
-- During development without NGINX, send the headers yourself, for example with `curl -H "X-Auth-User: test"`.
+- Ask for the roles you mean. Holding any role opens the app, so "is signed in" does not mean "may edit".
+- With cookies of its own, the app must still take the user from `X-Auth-User` on every request. Its cookie can outlive the login, and the next person may use the same browser.
 
-## 4. Behaviour to expect
+## 3. Finish and test the app
 
-- Sign-out: link to `/.auth/logout` on the app's own hostname. It signs the user out of every app.
-- Background requests without a session get a plain 401. The page should reload itself to reach the login.
-- Changes (POST, PUT, DELETE) and WebSockets from another origin, including another app's hostname, get 403.
+**Sign-out:** link to `/.auth/logout`, on the app's own hostname. It asks for
+confirmation and signs the user out of every app.
+
+```html
+<a href="/.auth/logout">Sign out</a>
+```
+
+**Expired sessions:** page loads go to the login and come back by themselves.
+Background requests get a 401, so reload the page:
+
+```js
+async function api(url, options) {
+  const res = await fetch(url, options);
+  if (res.status === 401) location.reload();
+  return res;
+}
+```
+
+**Other origins:** changes (POST, PUT, PATCH, DELETE) and WebSockets that come from
+another hostname get 403, including from a sibling app. Call the API from the same hostname.
+
+WebSockets, server-sent events and streamed responses work. Other protocol upgrades do not.
+
+**On your computer** there is no NGINX. Start the app, then this helper, which adds
+the headers in NGINX's place. It needs only Python, run from this folder:
+
+```sh
+python3 scripts/dev-proxy.py --app http://127.0.0.1:8770 --user lina --app-roles editor
+```
+
+Open <http://127.0.0.1:9200>. Restart it with other roles to see what others see.
+It has no login, so never run it on a server. It does not pass on WebSockets.
+Do not add a "test user" switch to the app instead: if it is ever left on, anyone is let in.
+
+Test at least: no headers gives 403, a viewer cannot do what needs `editor`, and an editor can.
+
+## 4. Register the app on the server
+
+This needs `sudo` on the central-auth server. Without it, send the server's admin
+the values from step 1 and the config entry below. **Ask before changing a live
+server.** The restart makes all apps unavailable for a moment, but keeps people signed in.
+
+1. **DNS:** the app's hostname must point to the server. Skip this if there is a wildcard record.
+
+2. **Run the app** as a service under its own user, not as `www-data` or `central-auth`.
+   For example `/etc/systemd/system/reports.service`:
+
+   ```ini
+   [Unit]
+   Description=Reports app
+   After=network.target
+
+   [Service]
+   ExecStart=/usr/bin/python3 /opt/reports/app.py
+   WorkingDirectory=/opt/reports
+   DynamicUser=yes
+   StateDirectory=reports
+   Restart=on-failure
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   It may write only to `/var/lib/reports`. Start it with
+   `sudo systemctl enable --now reports`, then check that
+   `curl -i -H "X-Auth-User: test" http://127.0.0.1:8770/` answers.
+
+3. **Add the entry** to `apps` in `/etc/central-auth/config.json`:
+
+   ```json
+   {
+     "key": "reports",
+     "name": "Reports",
+     "host": "reports.example.com",
+     "upstream": "http://127.0.0.1:8770",
+     "rules": [{ "path": "/settings", "roles": ["manager", "admin"] }]
+   }
+   ```
+
+   | Field | Meaning |
+   |---|---|
+   | `key`, `name`, `host` | From step 1. `name` is what users see and defaults to `key` |
+   | `upstream` | `http://`, a loopback IP and a port, with no path |
+   | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
+   | `rules` | Optional. Requests below `path` need one of `roles`, general or app. For broad sections; check sensitive actions in the app too |
+   | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
+   | `upstream_host` | `Host` header sent to the app. Defaults to `host`. Set it only if the app insists on another, such as `127.0.0.1` |
+
+   Unknown fields are rejected.
+
+4. **Apply it:**
+
+   ```sh
+   sudo central-auth nginx render /etc/central-auth/nginx   # also checks the config
+   sudo systemctl restart central-auth
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+   If `render` reports an error, fix it first: the service does not start with a broken config.
+
+5. **Extend the certificate** if the hostname is new. This comes after the reload,
+   because NGINX must already answer for the new hostname. This prints the
+   command with every hostname. Run it with `sudo` in front, and confirm that the certificate may be updated:
+
+   ```sh
+   sudo sed -n '/certbot certonly/,/^$/s/^# *//p' /etc/central-auth/nginx/central-auth-http.conf
+   ```
+
+   Then load it and check everything:
+
+   ```sh
+   sudo systemctl reload nginx
+   sudo -u central-auth central-auth doctor
+   ```
+
+   `doctor` also reports an app that answers on a public address.
 
 ## 5. Give people access
 
-An auth-admin does this in the dashboard, under Users. A general role opens
-every app, and an app role opens one. `auth-admin` only opens the dashboard.
+Nobody can open the new app yet, except people with a general role. An
+auth-admin opens `https://AUTH_HOST/admin`, then Users, and ticks roles:
+
+- **App roles** open this app only. A new app starts with `viewer`, `editor` and `manager`. More can be added under Roles.
+- **General roles** open every app.
+- **auth-admin** only opens the dashboard. It does not open any app.
+
+Changes count from the next request on.
+
+## 6. Check it
+
+- In a private window, the app's address leads to the login and back to the same page.
+- A user without a role sees "No access".
+- `curl -i https://reports.example.com/ -H "X-Auth-User: admin"` answers 401, not the app.
+- From another computer, `http://SERVER_IP:8770` does not answer.
+
+| Symptom | Likely cause |
+|---|---|
+| Browser warns about the certificate | The hostname is not on it. Do step 4.5 |
+| 502 | The app is not running, or listens on another port |
+| "No access" | The user has no role in this app |
+| 403 on some pages only | A path rule, the app's own role check, or a request from another hostname |
+| Users lose their settings, or forms fail with a CSRF error | The app needs `"pass_cookies": true` |
+| The app builds wrong links or refuses the hostname | Check `upstream_host`. The public address is in `X-Forwarded-Host` and `X-Forwarded-Proto` |
+| 413 | Upload larger than `max_body_mb` |
