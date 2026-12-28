@@ -31,7 +31,15 @@ type App struct {
 	Upstream     string `json:"upstream"`
 	UpstreamHost string `json:"upstream_host"`
 	MaxBodyMB    int    `json:"max_body_mb"`
-	Rules        []Rule `json:"rules"`
+	// PassCookies lets the app use its own cookies. Login cookies are always
+	// removed.
+	PassCookies bool   `json:"pass_cookies"`
+	Rules       []Rule `json:"rules"`
+}
+
+// UpstreamPort returns the port the app listens on.
+func (a App) UpstreamPort() string {
+	return a.Upstream[strings.LastIndex(a.Upstream, ":")+1:]
 }
 
 type TLS struct {
@@ -50,6 +58,10 @@ type Config struct {
 	AdminAllowCIDRs []string `json:"admin_allow_cidrs"`
 	TLS             TLS      `json:"tls"`
 	Apps            []App    `json:"apps"`
+
+	// DisableIPv6 leaves the IPv6 listeners out of the NGINX files, for
+	// servers whose kernel has IPv6 switched off.
+	DisableIPv6 bool `json:"disable_ipv6"`
 
 	// DevHTTP serves plain HTTP cookies and URLs. It is only accepted when
 	// every hostname is localhost.

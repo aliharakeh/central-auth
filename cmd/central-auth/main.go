@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	"central-auth/deploy"
@@ -186,12 +187,28 @@ func render(cfg *config.Config, dir string) error {
 		}
 		fmt.Println("Wrote", p)
 	}
+	if !cfg.DisableIPv6 && noIPv6() {
+		fmt.Println("\nNote: this machine has no IPv6. If NGINX runs here, set \"disable_ipv6\": true in the config\nand render again, or NGINX will not start.")
+	}
 	return nil
+}
+
+// noIPv6 reports whether the kernel refuses to create IPv6 sockets.
+func noIPv6() bool {
+	l, err := net.Listen("tcp6", "[::]:0")
+	if err == nil {
+		l.Close()
+	}
+	return errors.Is(err, syscall.EAFNOSUPPORT)
 }
 
 func doctor(cfg *config.Config, st *store.Store) error {
 	problems := 0
 	report := func(what string, err error) {
+		if errors.Is(err, errSkipped) {
+			fmt.Printf("skipped  %s: %v\n", what, err)
+			return
+		}
 		if err != nil {
 			problems++
 			fmt.Printf("PROBLEM  %s: %v\n", what, err)
@@ -266,11 +283,12 @@ func exposed(upstream string) error {
 	return nil
 }
 
+var errSkipped = errors.New("this user cannot read it (normal with certbot)")
+
 func certificate(cfg *config.Config) error {
 	b, err := os.ReadFile(cfg.TLS.Certificate)
 	if errors.Is(err, os.ErrPermission) {
-		fmt.Println("skipped  certificate: this user cannot read it (normal with certbot)")
-		return nil
+		return errSkipped
 	}
 	if err != nil {
 		return err

@@ -53,6 +53,14 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...               # after chan
 go run ./cmd/central-auth -config deploy/config.example.json nginx render deploy/nginx
 ```
 
+In a disposable container or VM with NGINX installed, also test the generated
+files with a real NGINX. The test skips itself without the variable. Do not
+install NGINX on the user's own machine for this.
+
+```sh
+CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
+```
+
 ## Where things are
 
 | Path | Contents |

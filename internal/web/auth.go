@@ -420,10 +420,12 @@ func (s *Server) appStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) appCallback(w http.ResponseWriter, r *http.Request) {
+	app := s.cfg.AppByHost(r.Host)
 	state, code := s.cookie(r, cookieState), r.FormValue("code")
-	token, next, err := s.st.RedeemCode(code, s.cfg.AppByHost(r.Host).Key, state)
+	token, next, err := s.st.RedeemCode(code, app.Key, state)
 	if errors.Is(err, store.ErrNotFound) {
-		s.fail(w, r, http.StatusBadRequest, "Sign-in expired", "This sign-in link is no longer valid. Open the app again to retry.")
+		// A link, not a redirect: with cookies blocked that would never end.
+		s.render(w, r, http.StatusBadRequest, "expired", page{Title: "Sign-in expired", Data: app.Name})
 		return
 	}
 	if err != nil {

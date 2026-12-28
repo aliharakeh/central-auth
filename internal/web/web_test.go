@@ -219,7 +219,9 @@ func TestLoginOnceForAllApps(t *testing.T) {
 	want(t, "general roles", v.Header.Get("X-Auth-General-Roles"), "staff")
 	want(t, "app roles", v.Header.Get("X-Auth-App-Roles"), "editor")
 
-	want(t, "code replay", b.get(callback).StatusCode, 400)
+	r = b.get(callback)
+	want(t, "code replay", r.StatusCode, 400)
+	want(t, "way back to the app", strings.Contains(r.body, `<a class="button" href="/">Open one</a>`), true)
 	_, at := b.open("two", "/x")
 	want(t, "second app without a form", at, "https://two.example.com/x")
 	want(t, "roles of second app", b.check("two", nil).Header.Get("X-Auth-App-Roles"), "manager")

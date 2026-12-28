@@ -4,7 +4,9 @@
 # certificate named below. Belongs in the http {} context.
 {{- define "tls"}}
     listen 443 ssl http2;
+{{- if not .DisableIPv6}}
     listen [::]:443 ssl http2;
+{{- end}}
     ssl_certificate     {{.TLS.Certificate}};
     ssl_certificate_key {{.TLS.Key}};
     ssl_protocols TLSv1.3;
@@ -41,9 +43,31 @@ map $request_method $central_auth_login_key {
 limit_req_zone $central_auth_login_key zone=central_auth_login:5m rate=20r/m;
 limit_req_zone $binary_remote_addr     zone=central_auth_pages:5m rate=10r/s;
 
-map $http_upgrade $central_auth_connection {
+# Only WebSocket upgrades reach the apps. Others, such as h2c, could open a
+# tunnel through which a user sends forged identity headers.
+map $http_upgrade $central_auth_upgrade {
+    default          "";
+    "~*^websocket$"  websocket;
+}
+map $central_auth_upgrade $central_auth_connection {
     default upgrade;
     ""      "";
+}
+
+# For apps with pass_cookies: the browser's cookies without the login cookies.
+# If one is still there after both steps, the app gets no cookies.
+map $http_cookie $central_auth_cookies_1 {
+    default $http_cookie;
+    "~^(?<ca_a1>.*?)(?:^|;\s*)__Host-ca_session=[^;]*(?<ca_b1>.*)$" $ca_a1$ca_b1;
+}
+map $central_auth_cookies_1 $central_auth_cookies_2 {
+    default $central_auth_cookies_1;
+    "~^(?<ca_a2>.*?)(?:^|;\s*)__Host-ca_state=[^;]*(?<ca_b2>.*)$" $ca_a2$ca_b2;
+}
+map $central_auth_cookies_2 $central_auth_app_cookies {
+    default $central_auth_cookies_2;
+    "~*__Host-ca_" "";
+    "~^;\s*(?<ca_c>.*)$" $ca_c;
 }
 
 # Leaves out query strings, which can hold one-time codes.
@@ -52,7 +76,9 @@ log_format central_auth '$remote_addr [$time_iso8601] $host "$request_method $ur
 # Unknown hostnames: refuse the TLS handshake.
 server {
     listen 443 ssl http2 default_server;
+{{- if not .C.DisableIPv6}}
     listen [::]:443 ssl http2 default_server;
+{{- end}}
     server_name _;
     ssl_protocols TLSv1.3;
     ssl_reject_handshake on;
@@ -123,19 +149,30 @@ server {
         proxy_set_header X-Auth-App-Roles     $ca_roles;
         proxy_set_header X-Auth-Require       "";
 
-        # Apps never see login cookies. This removes every cookie.
+        # Apps never see login cookies.
+{{- if .PassCookies}}
+        proxy_set_header Cookie $central_auth_app_cookies;
+{{- else}} This removes every cookie.
         proxy_set_header Cookie "";
+{{- end}}
 
         proxy_set_header Host {{or .UpstreamHost .Host}};
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host {{.Host}};
         proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Upgrade $central_auth_upgrade;
         proxy_set_header Connection $central_auth_connection;
         proxy_http_version 1.1;
         proxy_read_timeout 300s;
+        # Pass data on as it arrives, for live updates and streamed answers.
+        proxy_buffering off;
         proxy_pass {{.Upstream}};
+{{- if .UpstreamHost}}
+        # The app does not know its public name, so correct its redirects.
+        proxy_redirect default;
+        proxy_redirect "~^https?://{{quote .UpstreamHost}}(?::{{.UpstreamPort}})?(/.*)$" https://{{.Host}}$1;
+{{- end}}
 {{- end}}
 {{range $app := .C.Apps}}
 # ---- {{$app.Key}} ----

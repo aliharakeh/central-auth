@@ -12,7 +12,7 @@ passes it on with headers that say who the user is.
 
 - It must listen on loopback only, such as `127.0.0.1:8765`. Otherwise people can bypass the login.
 - It needs its own hostname. Two apps cannot share one.
-- **It must not need its own cookies.** The generated NGINX config removes every cookie before a request reaches the app. If the app uses cookies, stop and tell the user: this needs a change to central-auth first.
+- If it needs its own cookies (sessions, CSRF tokens, preferences), set `"pass_cookies": true`. Otherwise NGINX removes every cookie. Login cookies never reach the app. The app must identify the user by `X-Auth-User` on every request, never by its own cookie, which can outlive the login.
 - The paths `/.auth/` and `/_central_auth` on its hostname are reserved.
 
 ## 2. Add it to the config
@@ -39,6 +39,7 @@ Add an entry to `apps` in the server's `config.json`:
 | `upstream` | `http://`, a loopback IP and a port, with no path |
 | `upstream_host` | `Host` header sent to the app. Defaults to `host`. Set it if the app only accepts certain hosts |
 | `max_body_mb` | Largest upload. Defaults to 100 |
+| `pass_cookies` | `true` lets the app receive its own cookies. Defaults to `false` |
 | `rules` | Optional. Requests below `path` need one of `roles`, general or app |
 
 Unknown fields are rejected. The new app starts with the roles `viewer`,
@@ -77,6 +78,7 @@ if not roles(self.headers) & {"manager", "admin"}:
 
 - Sign-out: link to `/.auth/logout` on the app's own hostname. It signs the user out of every app.
 - Background requests without a session get a plain 401. The page should reload itself to reach the login.
+- WebSockets, server-sent events and streamed responses work. Other protocol upgrades are not passed on.
 - Changes (POST, PUT, DELETE) and WebSockets from another origin, including another app's hostname, get 403.
 
 ## 5. Give people access

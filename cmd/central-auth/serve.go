@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,22 @@ import (
 	"central-auth/internal/store"
 	"central-auth/internal/web"
 )
+
+// notifyReady tells systemd that both listeners are open, so that NGINX and
+// "systemctl restart" wait for them. Without systemd it does nothing.
+func notifyReady() error {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return nil
+	}
+	c, err := net.Dial("unixgram", addr)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_, err = c.Write([]byte("READY=1"))
+	return err
+}
 
 // serve runs the service until it is told to stop.
 func serve(cfg *config.Config) error {
@@ -55,6 +72,9 @@ func serve(cfg *config.Config) error {
 		servers = append(servers, hs)
 		go func() { failed <- hs.Serve(ln) }()
 		slog.Info("listening", "address", l.addr)
+	}
+	if err := notifyReady(); err != nil {
+		slog.Error("tell systemd the service is ready", "err", err)
 	}
 
 	tick := time.NewTicker(time.Hour)

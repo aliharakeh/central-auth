@@ -5,9 +5,8 @@ description: Install, configure, back up, restore, upgrade or troubleshoot a cen
 
 # Operate central-auth on a server
 
-To install, follow `docs/install.md` step by step. Until someone has completed
-it once, treat the NGINX files, systemd unit and certificate steps as untested
-and use a test server.
+To install, follow `docs/install.md` step by step. It was tested on Ubuntu 24.04
+with NGINX 1.24.
 
 ## Rules
 
@@ -76,8 +75,10 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |
 | 421 | Hostname missing from the config, or the service was not restarted |
 | 429 | Login delays or NGINX limits. An admin can clear a user's delays |
-| 404 on `/admin` | Not an auth-admin, or outside `admin_allow_cidrs` |
+| 404 on `/admin` | Not an auth-admin |
+| 403 on `/admin` | Outside `admin_allow_cidrs` |
 | "attempt to write a readonly database" | Files owned by root. Restore ownership of `/var/lib/central-auth` to `central-auth` |
+| NGINX: "Address family not supported" | The server has no IPv6. Set `"disable_ipv6": true`, render, reload. Also remove the packaged default site |
 | NGINX reports a duplicate default server | The packaged default site is still enabled |
 
 Who did what is in the dashboard's audit log. See `docs/security.md` for the

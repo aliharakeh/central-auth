@@ -8,7 +8,7 @@ import (
 	"central-auth/internal/config"
 )
 
-// These check the generated text only. NGINX itself is not run.
+// This checks the generated text only. TestLive runs NGINX.
 func TestRender(t *testing.T) {
 	c, err := config.Load("../../deploy/config.example.json")
 	if err != nil {
@@ -28,6 +28,9 @@ func TestRender(t *testing.T) {
 	c.Apps[0].Rules = []config.Rule{{Path: "/settings", Roles: []string{"manager", "admin"}}}
 	if files, err = Render(c); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(files[HTTPFile], "listen [::]:80;") {
+		t.Error("IPv6 listener missing")
 	}
 	conf := files[HTTPSFile]
 	if strings.Count(conf, "{") != strings.Count(conf, "}") {
@@ -50,6 +53,20 @@ func TestRender(t *testing.T) {
 			if !strings.Contains(block, want) {
 				t.Errorf("app location without %q:\n%s", want, block)
 			}
+		}
+	}
+
+	c.Apps[1].Host = strings.Repeat("long-", 9) + "name.example.com"
+	c.DisableIPv6 = true
+	if files, err = Render(c); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(files[HTTPFile], "\nserver_names_hash_bucket_size 512;\n") {
+		t.Error("long hostname without a larger hash bucket")
+	}
+	for name, text := range files {
+		if strings.Contains(text, "[::]") {
+			t.Errorf("%s: IPv6 listener although disabled", name)
 		}
 	}
 }

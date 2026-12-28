@@ -1,7 +1,9 @@
 # Install on Ubuntu or Debian
 
-**The NGINX files, systemd unit and certificate steps have not been run yet.**
-Try them on a test machine first.
+These steps were run from start to finish on a clean Ubuntu 24.04 with systemd,
+NGINX 1.24 and certbot, using a private test certificate authority instead of
+Let's Encrypt. The NGINX files also work with NGINX 1.28, which prints a harmless
+warning about `listen ... http2`. Debian and IPv6 traffic are untested.
 
 You need NGINX 1.19.4 or newer with `auth_request` (`nginx -V 2>&1 | grep auth_request`),
 certbot, and DNS records pointing every hostname at the server.
@@ -32,6 +34,16 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now central-auth
 ```
 
+If the server's kernel has no IPv6 (`cat /proc/net/if_inet6` fails), set
+`"disable_ipv6": true` in the config, or NGINX will not start.
+
+Remove NGINX's packaged default site, because the generated files define their
+own default server:
+
+```sh
+sudo rm /etc/nginx/sites-enabled/default
+```
+
 NGINX needs access to the service's sockets. Everything else running as
 `www-data` gets that access too, so don't run other apps under that user.
 
@@ -47,9 +59,6 @@ sudo -u central-auth central-auth admin create yourname
 ```
 
 ## 3. NGINX and certificate
-
-Remove the packaged default site if it is enabled, because these files define
-their own default server. Then:
 
 ```sh
 sudo central-auth nginx render /etc/central-auth/nginx
@@ -92,6 +101,7 @@ Then verify by hand:
 | Task | How |
 |---|---|
 | Add an app | Add it to `config.json`, restart `central-auth`, render again, extend the certificate, reload NGINX |
+| Let an app use its own cookies | Add `"pass_cookies": true` to the app, restart, render, reload. Login cookies stay hidden from it |
 | Require a role for part of an app | Add `"rules": [{"path": "/settings", "roles": ["manager"]}]` to the app, restart, render, reload |
 | Limit the dashboard to a VPN | Set `admin_allow_cidrs`, for example `["10.8.0.0/24"]`, restart, render, reload |
 | Locked out of the dashboard | `sudo -u central-auth central-auth admin recover NAME` |

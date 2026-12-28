@@ -20,6 +20,7 @@ hashes of tokens.
 | Locking out a real user by guessing | Browsers that signed in before have a separate allowance |
 | Finding out usernames | Same message and same hashing work for every failure |
 | One hacked app attacking others | Separate `__Host-` cookie per app; login cookies are never forwarded |
+| Users forging identity headers | NGINX overwrites them, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
 | Forged requests from other sites | Origin check on every change, for this service and for the apps |
 | Redirect abuse | Only paths on configured apps are accepted |
 | Script injection | Escaped templates, no JavaScript, strict Content-Security-Policy |
@@ -32,6 +33,7 @@ hashes of tokens.
 - A hacked app can misuse the sessions of people while they use it.
 - Root access to the server defeats everything.
 - Open WebSocket connections and running downloads continue after logout. New requests are refused.
-- Apps receive **no cookies at all**. An app that needs its own cookies does not work with the generated config yet.
+- Apps receive no cookies unless `pass_cookies` is set. Then they get their own, and NGINX removes the login cookies. Such an app must take the user from `X-Auth-User` on every request, not from its own cookie: that cookie survives a logout, and the next person may use the same browser.
+- NGINX's `error.log` can contain a one-time code when a request is refused or fails. It works once, for 30 seconds, in one browser.
 - Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves.
 - Audit entries are removed after one year.

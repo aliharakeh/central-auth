@@ -14,6 +14,6 @@ Before starting, read the skill that matches the task:
 Always:
 
 - Any error must deny access. Read `docs/security.md` before changing login, sessions or cookies.
-- Do not run NGINX or create certificates on the development machine.
+- Do not run NGINX or create certificates on the user's development machine. A disposable container or cloud VM is fine.
 - Never commit or log passwords, tokens, databases or a server's `config.json`.
 - Finish code changes with `go vet ./... && go test ./...`.
