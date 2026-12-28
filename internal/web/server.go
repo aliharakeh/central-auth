@@ -17,8 +17,11 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"central-auth/internal/apply"
 	"central-auth/internal/config"
 	"central-auth/internal/password"
 	"central-auth/internal/store"
@@ -35,17 +38,21 @@ var styleCSS []byte
 var styleVersion = fmt.Sprintf("%.6x", sha256.Sum256(styleCSS))
 
 type Server struct {
-	cfg       *config.Config
+	conf      atomic.Pointer[config.Config]
+	edit      sync.Mutex // held while the apps change
 	st        *store.Store
 	dummyHash string
 	pages     map[string]*template.Template
-	csp       string
 	budget    *budget
 	prefix    string
+
+	// StatusFile is where "central-auth apply" reports.
+	StatusFile string
 }
 
 func New(cfg *config.Config, st *store.Store) (*Server, error) {
-	s := &Server{cfg: cfg, st: st, pages: map[string]*template.Template{}, prefix: "__Host-", budget: &budget{max: 60}}
+	s := &Server{st: st, pages: map[string]*template.Template{}, prefix: "__Host-", StatusFile: apply.StatusFile, budget: &budget{max: 60}}
+	s.conf.Store(cfg)
 	if cfg.DevHTTP {
 		s.prefix = "dev-"
 	}
@@ -54,25 +61,16 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 	if s.dummyHash, err = password.Hash(context.Background(), password.Temporary()); err != nil {
 		return nil, err
 	}
-	// The login form redirects through the apps, which form-action must permit.
-	formAction := "'self' " + cfg.Origin(cfg.AuthHost)
-	for _, a := range cfg.Apps {
-		if a.Host != "" {
-			formAction += " " + cfg.Origin(a.Host)
-		}
-	}
-	s.csp = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action " + formAction
-
 	funcs := template.FuncMap{
 		"time": func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
 		"join": func(v []string) string { return strings.Join(v, ", ") },
 		"list": func(v ...string) []string { return v },
-		"url":  cfg.AppURL,
+		"url":  func(a config.App) string { return s.cfg().AppURL(a) },
 		"opened": func(apps string) string {
 			if apps != "" {
 				return apps
 			}
-			for _, a := range cfg.Apps {
+			for _, a := range s.cfg().Apps {
 				if a.Path != "" { // these use the central session directly
 					return "not recorded"
 				}
@@ -97,6 +95,9 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 	return s, nil
 }
 
+// cfg returns the current configuration, which must not be modified.
+func (s *Server) cfg() *config.Config { return s.conf.Load() }
+
 // Public serves browsers, through NGINX.
 func (s *Server) Public() http.Handler {
 	auth, app := s.authRoutes(), s.appRoutes()
@@ -104,10 +105,10 @@ func (s *Server) Public() http.Handler {
 		s.headers(w)
 		var h http.Handler
 		var origin string
-		if r.Host == s.cfg.AuthHost {
-			h, origin = auth, s.cfg.Origin(r.Host)
-		} else if a := s.cfg.AppByHost(r.Host); a != nil {
-			h, origin = app, s.cfg.Origin(r.Host)
+		if r.Host == s.cfg().AuthHost {
+			h, origin = auth, s.cfg().Origin(r.Host)
+		} else if a := s.cfg().AppByHost(r.Host); a != nil {
+			h, origin = app, s.cfg().Origin(r.Host)
 		} else {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
@@ -135,8 +136,15 @@ func (s *Server) Verify() http.Handler {
 }
 
 func (s *Server) headers(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", s.csp)
+	h, cfg := w.Header(), s.cfg()
+	// The login form redirects through the apps, which form-action must permit.
+	formAction := "'self' " + cfg.Origin(cfg.AuthHost)
+	for _, a := range cfg.Apps {
+		if a.Host != "" {
+			formAction += " " + cfg.Origin(a.Host)
+		}
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action "+formAction)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	// "no-referrer" would turn the Origin header of our own forms into "null".
@@ -177,7 +185,7 @@ type page struct {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, p page) {
 	p.CSS = "/static/style.css"
-	if r.Host != s.cfg.AuthHost {
+	if r.Host != s.cfg().AuthHost {
 		p.CSS = "/.auth/style.css"
 	}
 	p.CSS += "?v=" + styleVersion
@@ -223,7 +231,7 @@ const (
 
 func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: s.prefix + name, Value: value, Path: "/", MaxAge: maxAge,
-		Secure: !s.cfg.DevHTTP, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		Secure: !s.cfg().DevHTTP, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 var tokenRE = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -294,7 +302,7 @@ var stateRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (s *Server) flow(r *http.Request) flow {
 	f := flow{r.FormValue("app"), r.FormValue("state"), r.FormValue("next")}
-	app := s.cfg.App(f.App)
+	app := s.cfg().App(f.App)
 	if app == nil || app.Path == "" && !stateRE.MatchString(f.State) {
 		return flow{}
 	}

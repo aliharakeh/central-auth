@@ -1,0 +1,8 @@
+[Unit]
+Description=Notice app changes in the central-auth dashboard
+
+[Path]
+PathChanged=/var/lib/central-auth/apps.json
+
+[Install]
+WantedBy=multi-user.target

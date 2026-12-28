@@ -3,3 +3,5 @@
 *.db-wal
 /bin/
 /config.json
+/apps.json
+/apps.json.*

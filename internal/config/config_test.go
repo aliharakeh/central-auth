@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func valid() Config {
 	return Config{AuthHost: "auth.example.com", Database: "x.db", PublicListen: "unix:/run/a.sock", VerifyListen: "unix:/run/b.sock",
@@ -35,6 +39,7 @@ func TestValidate(t *testing.T) {
 		"root path":               func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/" },
 		"nested path":             func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/a/b" },
 		"injection in path":       func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/a{" },
+		"port of the service":     func(c *Config) { c.PublicListen = "127.0.0.1:8765" },
 		"keep_path without path":  func(c *Config) { c.Apps[0].KeepPath = true },
 		"duplicate path": func(c *Config) {
 			c.Apps[0].Host, c.Apps[0].Path = "", "/a"
@@ -70,6 +75,50 @@ func TestAppAddresses(t *testing.T) {
 	}
 	if len(c.Hosts()) != 2 || c.AppByHost("") != nil {
 		t.Error("an app with a path has no host of its own")
+	}
+}
+
+func TestAppsFile(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "config.json")
+	text := `{"auth_host": "203.0.113.10", "database": "` + filepath.ToSlash(dir) + `/a.db", "public_listen": "unix:/a", "verify_listen": "unix:/b",
+		"apps": [{"key": "one", "path": "/one", "upstream": "http://127.0.0.1:8765"}]}`
+	if err := os.WriteFile(conf, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(conf)
+	if err != nil || c.AppsHash != "" {
+		t.Fatal(err, c)
+	}
+	two := App{Key: "two", Path: "/two", Upstream: "http://127.0.0.1:8766"}
+	n, err := c.WithManaged([]App{two})
+	if err != nil || len(c.Apps) != 1 {
+		t.Fatal(err, c.Apps)
+	}
+	if err := n.SaveManaged(); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(conf); err != nil || c.AppsHash != n.AppsHash || len(c.Managed()) != 1 || c.Managed()[0].Key != "two" || c.App("one").Managed {
+		t.Fatal(err, c)
+	}
+	if n, err = c.WithManaged([]App{{Key: "three", Path: "/one", Upstream: "http://127.0.0.1:8767"}}); err == nil {
+		t.Error("path of the config file accepted twice")
+	}
+	// Root reads this file, but the service writes it.
+	for name, bad := range map[string]string{"injection": `{"apps": [{"key": "x", "path": "/x;{", "upstream": "http://127.0.0.1:1"}]}`,
+		"unknown field": `{"apps": [], "auth_host": "evil"}`, "broken": `{`, "empty": ``} {
+		if err := os.WriteFile(c.AppsFile(), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(conf); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	os.Remove(c.AppsFile())
+	if err := os.Symlink(conf, c.AppsFile()); err == nil {
+		if _, err := Load(conf); err == nil {
+			t.Error("symbolic link accepted")
+		}
 	}
 }
 

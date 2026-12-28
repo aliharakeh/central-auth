@@ -226,12 +226,29 @@ sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 
   -keyout /etc/central-auth/tls/key.pem -out /etc/central-auth/tls/cert.pem
 ```
 
-Set `tls.certificate` and `tls.key` to these two files, render and restart as in
-"Apply" below, and link the HTTPS file as above. Leave out the renewal hook.
+Set `tls.certificate` and `tls.key` to these two files, apply them as under
+"Everyday tasks", and link the HTTPS file as above. Leave out the renewal hook.
+
+### Let the dashboard add apps
+
+The login service may not touch NGINX. These two systemd units watch its list of
+apps, and update and reload NGINX when the list changes:
+
+```sh
+central-auth print apply-service > central-auth-apply.service
+central-auth print apply-path > central-auth-apply.path
+sudo install -m 644 central-auth-apply.service central-auth-apply.path /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now central-auth-apply.path
+sudo central-auth apply
+```
+
+The last command must end without an error. Without the units everything still
+works, but you run `sudo central-auth apply` yourself after each change in the dashboard.
 
 ## 7. Create the first admin and check everything
 
-Run `central-auth` commands as its own user, never as plain root. Only `nginx render` is different.
+Run `central-auth` commands as its own user, never as plain root. Only `nginx render` and `apply` are different.
 
 ```sh
 sudo -u central-auth central-auth admin create yourname
@@ -245,8 +262,21 @@ your own. The dashboard is at `/admin` on the same address.
 
 ## 8. Add your apps
 
-Follow the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
-each app. It covers the app's code and, in its step 4, the server.
+Start the app on the server yourself, so that it listens on `127.0.0.1` and a port
+of its own. Then open the dashboard, **Apps**, **Add an app**, and enter:
+
+| Field | Example |
+|---|---|
+| App name | `app1` |
+| Local address | `http://localhost:8765`, or only `8765` |
+
+That gives `https://203.0.113.10/app1`, behind the login. Then open **Users** and
+give people a role in the app, because nobody can open it before that. This works
+the same with a domain. "More settings" has a hostname of its own for the app,
+cookies, upload size and rules for parts of it.
+
+Whether the app works below a path depends on the app. Read the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
+each new app. It covers the app's code, how to run it, and the settings.
 
 | The app runs | How NGINX reaches it |
 |---|---|
@@ -256,7 +286,8 @@ each app. It covers the app's code and, in its step 4, the server.
 
 It can be your own app or a ready-made one. The guide has a section for each case.
 
-Without a domain, give each app a `path` instead of a `host`:
+Apps can also be written into `config.json`. The dashboard shows them but cannot
+change them. Without a domain, give each a `path` instead of a `host`:
 
 ```json
 "auth_host": "203.0.113.10",
@@ -266,7 +297,7 @@ Without a domain, give each app a `path` instead of a `host`:
 ]
 ```
 
-These are the entries to change; keep the rest of the file. Then
+These are the entries to change; keep the rest of the file. Apply them as below. Then
 `https://203.0.113.10/app1` and `https://203.0.113.10/app2` both ask for a login
 first, and one login opens both. New apps on the same address need no new certificate.
 
@@ -276,8 +307,8 @@ hostnames. Only put apps there that you trust, see [Limits](security.md#limits).
 ## Move from the IP address to a domain
 
 1. Point the domain at the server, as in step 1.
-2. Change `auth_host` in `/etc/central-auth/config.json` to the hostname. Leave the apps as they are.
-3. Apply: render, restart, reload.
+2. Change `auth_host` in `/etc/central-auth/config.json` to the hostname. Leave the apps as they are, also those in the dashboard.
+3. Apply, as under "Everyday tasks".
 4. Set `ADDRESS` to the hostname and request the certificate with the domain command from step 6. Answer yes if certbot asks to replace the old one, then run `sudo systemctl reload nginx`.
 5. Run `doctor`.
 
@@ -292,18 +323,22 @@ roles stay, because they belong to `key`.
 
 ## Everyday tasks
 
-"Apply" means: render, restart, reload, as in step 4 of the app guide.
+"Apply" is needed after a change to `config.json`, not after one in the dashboard:
+
+```sh
+sudo central-auth apply && sudo systemctl restart central-auth
+```
 
 | Task | How |
 |---|---|
-| Add an app, from this server, Docker or another machine | [App guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
-| Remove an app | Delete its entry from `apps` and apply |
+| Add an app, from this server, Docker or another machine | Dashboard, Apps, "Add an app". Details: [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
+| Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
 | Add a user | Dashboard, Users, "Create a user". Pass on the temporary password, then tick their roles |
 | Limit the dashboard to a VPN | Set `admin_allow_cidrs` and apply |
 | Forgotten password | Dashboard, the user's page, "Reset password" |
 | Locked out of the dashboard | `sudo -u central-auth central-auth admin recover NAME` |
-| Back up | `sudo -u central-auth central-auth backup /var/lib/central-auth/backup-$(date +%F).db`, then copy it off the server |
-| Restore | Stop the service, replace `auth.db`, delete `auth.db-wal` and `auth.db-shm`, start it |
+| Back up | `sudo -u central-auth central-auth backup /var/lib/central-auth/backup-$(date +%F).db`, then copy it off the server, with the `.apps.json` file next to it |
+| Restore | Stop the service, replace `auth.db`, delete `auth.db-wal` and `auth.db-shm`, put the `.apps.json` file back as `apps.json`, both owned by `central-auth`, start it, run `sudo central-auth apply` |
 | Upgrade, or something is wrong | [Operations guide](../.claude/skills/central-auth-operate/SKILL.md) |
 
 Backups contain password hashes. Keep them as private as the database.

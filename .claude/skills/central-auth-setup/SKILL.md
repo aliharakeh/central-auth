@@ -55,6 +55,7 @@ cat /proc/net/if_inet6 >/dev/null 2>&1 || echo "no IPv6: set disable_ipv6"
 | 5 Service | `systemctl is-active central-auth` prints `active` |
 | 6, before certbot | `curl -sI http://AUTH_HOST/` from outside gives `301` to `https://` |
 | 6, at the end | `curl -sI https://AUTH_HOST/login` gives `200` |
+| 6, dashboard units | `systemctl is-active central-auth-apply.path` prints `active` |
 | 7 Admin | `doctor` prints no `PROBLEM` line and exits 0 |
 
 If one fails, use the "Troubleshoot" table in the `central-auth-operate` skill.
@@ -62,10 +63,11 @@ If one fails, use the "Troubleshoot" table in the `central-auth-operate` skill.
 ## 4. Existing NGINX
 
 - The generated files define the `default_server` for ports 80 and 443. If another site already does, NGINX reports a duplicate. Ask the user which one should give up `default_server`.
-- Do not edit the generated files: the next `nginx render` overwrites them.
+- Do not edit the generated files: the next change overwrites them.
 - Other sites with their own `server_name` keep working. They are not protected until they are added as apps.
 
 ## 5. Finish
 
 Tell the user the login and dashboard addresses, that backups are not automatic,
-and that apps come next, with the `central-auth-connect-app` skill.
+and that apps come next: they start each app themselves and add it in the dashboard
+under Apps, with a name and a local address. The `central-auth-connect-app` skill has the details.

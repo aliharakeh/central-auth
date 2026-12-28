@@ -32,7 +32,7 @@ go run ./cmd/central-auth -config deploy/config.dev.json serve
 2. The second keeps running, so start it in the background.
 3. Open `http://auth.localhost:9000`. Use that exact name: `localhost:9000` and `127.0.0.1:9000` return 421.
 
-Data is kept in `dev.db` in the current directory. It may hold the user's
+Data is kept in `dev.db` and `apps.json` in the current directory. It may hold the user's
 accounts, so ask before deleting it. If the name already exists, or its
 password is lost, use `admin recover NAME`.
 
@@ -74,11 +74,12 @@ IP address and apps below paths.
 | `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` has the other commands |
 | `deploy` | Config template, systemd unit and renewal hook, built into the program |
 | `build.sh` | Builds the release binaries into `bin/` |
-| `internal/config` | Config format and validation |
+| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
 | `internal/password` | Hashing and password rules |
 | `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
-| `internal/web/admin.go` | Dashboard |
+| `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
+| `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates`, `style.css` | Pages, without JavaScript |
 | `internal/nginx` | NGINX file generator |
 
@@ -91,6 +92,7 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt.
 - Do not add JavaScript or inline styles. The Content-Security-Policy blocks them.
+- The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
 - `dev_http` is only for localhost names. Do not loosen that check.
 
 ## If a request fails

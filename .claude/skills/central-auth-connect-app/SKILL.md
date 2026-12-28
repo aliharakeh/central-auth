@@ -216,9 +216,10 @@ every program on the server is trusted.
 
 ## 4. Register the app on the server
 
-This needs `sudo` on the central-auth server. Without it, send the server's admin
-the values from step 1 and the config entry below. **Ask before changing a live
-server.** The restart makes all apps unavailable for a moment, but keeps people signed in.
+Running the app needs `sudo` on the central-auth server, adding it to the login
+needs an auth-admin in the dashboard. Without them, send the server's admin the
+values from step 1. **Ask before changing a live server.** A restart of central-auth, needed
+only for the config file, makes all apps unavailable for a moment, but keeps people signed in.
 
 1. **DNS:** the app's hostname must point to the server. Skip this if there is a wildcard record, or if the app has a path.
 
@@ -309,7 +310,22 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
    The first port is the one on the login server and goes into `upstream`. The
    second is the app's port on its own machine.
 
-3. **Add the entry** to `apps` in `/etc/central-auth/config.json`:
+3. **Add it in the dashboard:** `https://AUTH_HOST/admin`, Apps, "Add an app".
+   Only the name and the local address are needed:
+
+   | Field | Example | Meaning |
+   |---|---|---|
+   | App name | `reports` | What users see. It also becomes the key and the path, `/reports` |
+   | Local address | `http://localhost:8770` | Where the app runs on this server. `8770` alone is enough |
+
+   "More settings" holds the other values from step 1: another path or key, a
+   hostname, and the options in the table below. NGINX is updated by itself within
+   seconds, without a restart. If the Apps page shows `sudo central-auth apply`, run that on the
+   server. Problems, such as an app that does not answer, are shown there too.
+   Continue with 4.5 if the app has a new hostname, otherwise with step 5.
+
+   **Or write it into the config file**, to `apps` in `/etc/central-auth/config.json`.
+   Use one way or the other for an app. The dashboard cannot change apps from the file:
 
    ```json
    {
@@ -346,15 +362,14 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
 
    Unknown fields are rejected.
 
-4. **Apply it:**
+4. **Apply it**, only for the config file:
 
    ```sh
-   sudo central-auth nginx render /etc/central-auth/nginx   # also checks the config
-   sudo systemctl restart central-auth
-   sudo nginx -t && sudo systemctl reload nginx
+   sudo central-auth apply && sudo systemctl restart central-auth
    ```
 
-   If `render` reports an error, fix it first: the service does not start with a broken config.
+   `apply` checks the config, tests the NGINX files and reloads NGINX. If it reports an
+   error, fix it first: the service does not start with a broken config.
 
 5. **Extend the certificate** if the hostname is new. An app with a path needs nothing here. This comes after the reload,
    because NGINX must already answer for the new hostname. This prints the

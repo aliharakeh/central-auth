@@ -211,7 +211,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 func (s *Server) start(w http.ResponseWriter, r *http.Request, u *store.User) error {
 	token, err := s.st.CreateSession(u, clientIP(r), r.UserAgent())
 	if err == nil {
-		s.setCookie(w, cookieSession, token, int(s.cfg.Max().Seconds()))
+		s.setCookie(w, cookieSession, token, int(s.cfg().Max().Seconds()))
 	}
 	return err
 }
@@ -257,7 +257,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		redirect(w, r, f.to("/account"))
 		return
 	}
-	app := s.cfg.App(f.App)
+	app := s.cfg().App(f.App)
 	access, err := s.st.Access(sess.User.ID, f.App)
 	if err != nil {
 		s.internal(w, r, err)
@@ -278,7 +278,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	redirect(w, r, s.cfg.Origin(app.Host)+"/.auth/callback?code="+code)
+	redirect(w, r, s.cfg().Origin(app.Host)+"/.auth/callback?code="+code)
 }
 
 type appLink struct {
@@ -288,12 +288,12 @@ type appLink struct {
 
 func (s *Server) appLinks(userID int64) ([]appLink, error) {
 	var out []appLink
-	for _, a := range s.cfg.Apps {
+	for _, a := range s.cfg().Apps {
 		access, err := s.st.Access(userID, a.Key)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, appLink{a.Name, s.cfg.AppURL(a) + "/", access})
+		out = append(out, appLink{a.Name, s.cfg().AppURL(a) + "/", access})
 	}
 	return out, nil
 }
@@ -424,7 +424,7 @@ func pageLoad(w http.ResponseWriter, r *http.Request) bool {
 
 // pathStart is appStart for apps that have a path. NGINX names the app.
 func (s *Server) pathStart(w http.ResponseWriter, r *http.Request) {
-	app := s.cfg.App(r.Header.Get("X-Auth-App"))
+	app := s.cfg().App(r.Header.Get("X-Auth-App"))
 	if app == nil || app.Path == "" {
 		s.fail(w, r, http.StatusNotFound, "Page not found", "There is nothing at this address.")
 		return
@@ -445,12 +445,12 @@ func (s *Server) appStart(w http.ResponseWriter, r *http.Request) {
 		state = store.NewToken()
 	}
 	s.setCookie(w, cookieState, state, 3600)
-	f := flow{s.cfg.AppByHost(r.Host).Key, store.HashToken(state), safeNext(r.Header.Get("X-Original-URI"))}
-	redirect(w, r, s.cfg.Origin(s.cfg.AuthHost)+f.to("/authorize"))
+	f := flow{s.cfg().AppByHost(r.Host).Key, store.HashToken(state), safeNext(r.Header.Get("X-Original-URI"))}
+	redirect(w, r, s.cfg().Origin(s.cfg().AuthHost)+f.to("/authorize"))
 }
 
 func (s *Server) appCallback(w http.ResponseWriter, r *http.Request) {
-	app := s.cfg.AppByHost(r.Host)
+	app := s.cfg().AppByHost(r.Host)
 	state, code := s.cookie(r, cookieState), r.FormValue("code")
 	token, next, err := s.st.RedeemCode(code, app.Key, state)
 	if errors.Is(err, store.ErrNotFound) {
@@ -462,14 +462,14 @@ func (s *Server) appCallback(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.setCookie(w, cookieSession, token, int(s.cfg.Max().Seconds()))
-	redirect(w, r, s.cfg.Origin(r.Host)+next)
+	s.setCookie(w, cookieSession, token, int(s.cfg().Max().Seconds()))
+	redirect(w, r, s.cfg().Origin(r.Host)+next)
 }
 
 // appLogout ends the central session, and with it every app session.
 func (s *Server) appLogout(w http.ResponseWriter, r *http.Request) {
 	if t := s.cookie(r, cookieSession); t != "" {
-		sess, err := s.st.AppSession(t, s.cfg.AppByHost(r.Host).Key)
+		sess, err := s.st.AppSession(t, s.cfg().AppByHost(r.Host).Key)
 		if err == nil {
 			if err = s.st.EndSession(sess.ID); err == nil {
 				s.audit(r, sess.User.Username, "logout", sess.User.Username, "")
@@ -481,14 +481,14 @@ func (s *Server) appLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.setCookie(w, cookieSession, "", -1)
-	redirect(w, r, s.cfg.Origin(s.cfg.AuthHost)+"/login?out=1")
+	redirect(w, r, s.cfg().Origin(s.cfg().AuthHost)+"/login?out=1")
 }
 
 // verify answers NGINX: 200 with identity headers, 401 or 403.
 // NGINX treats every other status as an error and denies the request.
 func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	app := s.cfg.App(r.Header.Get("X-Auth-App"))
+	app := s.cfg().App(r.Header.Get("X-Auth-App"))
 	if app == nil {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -527,7 +527,7 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	case (m == "GET" || m == "HEAD" || m == "OPTIONS") && r.Header.Get("X-Original-Upgrade") == "":
 	default:
 		if o := r.Header.Get("Origin"); o != "" {
-			allowed = allowed && o == s.cfg.Origin(s.cfg.AppHost(*app))
+			allowed = allowed && o == s.cfg().Origin(s.cfg().AppHost(*app))
 		} else if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
 			allowed = allowed && (site == "same-origin" || site == "none")
 		}

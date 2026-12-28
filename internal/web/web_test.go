@@ -2,16 +2,19 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"central-auth/internal/apply"
 	"central-auth/internal/config"
 	"central-auth/internal/password"
 	"central-auth/internal/store"
@@ -35,12 +38,12 @@ func setup(t *testing.T) *env {
 func setupApps(t *testing.T, authHost string, apps ...config.App) *env {
 	t.Helper()
 	t.Parallel()
-	cfg := &config.Config{AuthHost: authHost, Database: "x", PublicListen: "127.0.0.1:1", VerifyListen: "127.0.0.1:2",
+	cfg := &config.Config{AuthHost: authHost, Database: filepath.Join(t.TempDir(), "a.db"), PublicListen: "127.0.0.1:1", VerifyListen: "127.0.0.1:2",
 		Apps: apps}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"), cfg.Idle(), cfg.Max())
+	st, err := store.Open(cfg.Database, cfg.Idle(), cfg.Max())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +56,7 @@ func setupApps(t *testing.T, authHost string, apps ...config.App) *env {
 	if e.s, err = New(cfg, st); err != nil {
 		t.Fatal(err)
 	}
+	e.s.StatusFile = filepath.Join(t.TempDir(), "status.json")
 	return e
 }
 
@@ -481,8 +485,91 @@ func TestDashboard(t *testing.T) {
 	want(t, "reset ends sessions", n.get(auth+"/").loc, auth+"/login")
 	want(t, "delete", b.post(auth+"/admin/users/3/delete").StatusCode, 303)
 
-	e.s.cfg.AdminAllowCIDRs = []string{"10.8.0.0/24"}
+	e.s.cfg().AdminAllowCIDRs = []string{"10.8.0.0/24"}
 	want(t, "outside allowed network", b.get(auth+"/admin").StatusCode, 404)
+}
+
+func TestAddAppInDashboard(t *testing.T) {
+	const ip = "https://203.0.113.10"
+	e := setupApps(t, "203.0.113.10", config.App{Key: "fixed", Path: "/fixed", Upstream: "http://127.0.0.1:81"})
+	e.user("boss", true)
+	e.user("mallory", false, "admin")
+	m := e.browser()
+	m.post(ip+"/login", "username", "mallory", "password", goodPassword)
+	want(t, "not an admin", m.post(ip+"/admin/apps", "name", "X", "key", "x", "path", "/x", "local", "8765").StatusCode, 404)
+
+	b := e.browser()
+	b.post(ip+"/login", "username", "boss", "password", goodPassword)
+	want(t, "form", b.get(ip+"/admin/apps/new").StatusCode, 200)
+	for name, kv := range map[string][]string{
+		"no local address":   {},
+		"another machine":    {"local", "http://10.0.0.5:8765"},
+		"address with path":  {"local", "http://localhost:8765/x"},
+		"https":              {"local", "https://localhost:8765"},
+		"bad port":           {"local", "80;"},
+		"port too large":     {"local", "localhost:99999"},
+		"path of the login":  {"local", "8765", "path", "/admin"},
+		"path in use":        {"local", "8765", "path", "/fixed"},
+		"key in use":         {"local", "8765", "key", "fixed"},
+		"injection in rule":  {"local", "8765", "rules", "/a{ manager"},
+		"rule without roles": {"local", "8765", "rules", "/a"},
+	} {
+		r := b.post(ip+"/admin/apps", append(kv, "name", "Typed name")...)
+		want(t, name, r.StatusCode, 422)
+		want(t, name+": keeps the form", strings.Contains(r.body, `value="Typed name"`) && strings.Contains(r.body, "Not saved."), true)
+	}
+	if _, err := os.Stat(e.s.cfg().AppsFile()); err == nil {
+		t.Error("a refused app was saved")
+	}
+
+	want(t, "name without letters", b.post(ip+"/admin/apps", "name", "!", "local", "8765").StatusCode, 422)
+	want(t, "name of a login page", b.post(ip+"/admin/apps", "name", "Admin", "local", "8765").StatusCode, 422)
+
+	// A name and a local address are enough.
+	want(t, "added by name", b.post(ip+"/admin/apps", "name", " Sales Reports! ", "local", "http://localhost:8770/").loc, ip+"/admin/apps/sales-reports?ok=app")
+	want(t, "address", e.s.cfg().AppURL(*e.s.cfg().App("sales-reports")), ip+"/sales-reports")
+	want(t, "leads to", e.s.cfg().App("sales-reports").Upstream, "http://127.0.0.1:8770")
+
+	want(t, "added", b.post(ip+"/admin/apps", "name", "App 1", "key", "app1", "path", "app1", "local", "8765", "max_body_mb", "5",
+		"rules", "/settings manager, admin\r\n").loc, ip+"/admin/apps/app1?ok=app")
+	a := e.s.cfg().App("app1")
+	want(t, "path", a.Path, "/app1")
+	want(t, "rule", strings.Join(a.Rules[0].Roles, "+"), "manager+admin")
+	r := b.get(ip + "/admin/apps/app1")
+	want(t, "NGINX must still be told", strings.Contains(r.body, "NGINX is being updated"), true)
+
+	// It works at once: roles exist, and the session check knows the app.
+	e.user("lina", false, "app1:viewer")
+	l := e.browser()
+	l.post(ip+"/login", "username", "lina", "password", goodPassword)
+	check := func() int {
+		return l.send(e.s.Verify(), "GET", ip+"/verify", nil, map[string]string{"X-Auth-App": "app1", "X-Original-Method": "GET"}).StatusCode
+	}
+	want(t, "opens with a role", check(), 200)
+
+	report := func(s apply.Status) string {
+		j, _ := json.Marshal(s)
+		if err := os.WriteFile(e.s.StatusFile, j, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return b.get(ip + "/admin/apps").body
+	}
+	hash := e.s.cfg().AppsHash
+	want(t, "all well", strings.Contains(report(apply.Status{Hash: hash}), "NGINX"), false)
+	want(t, "refused", strings.Contains(report(apply.Status{Hash: hash, Error: "<b>"}), "did not accept the last change and keeps the one before: &lt;b&gt;"), true)
+	want(t, "note", strings.Contains(report(apply.Status{Hash: hash, Notes: []string{"nothing answers"}}), "<li>nothing answers</li>"), true)
+	want(t, "check again", b.post(ip+"/admin/apply").loc, ip+"/admin/apps?ok=checking")
+
+	want(t, "changed", b.post(ip+"/admin/apps/app1", "name", "App 1", "key", "other", "path", "/one", "local", "[::1]:8766").loc, ip+"/admin/apps/app1?ok=app")
+	want(t, "key is permanent", e.s.cfg().App("other") == nil && e.s.cfg().App("app1").Path == "/one", true)
+	want(t, "app of the config file", b.post(ip+"/admin/apps/fixed", "name", "x", "path", "/y", "local", "1").StatusCode, 404)
+	want(t, "removing it", b.post(ip+"/admin/apps/fixed/delete").StatusCode, 404)
+	want(t, "removed", b.post(ip+"/admin/apps/app1/delete").loc, ip+"/admin/apps?ok=removed")
+	want(t, "closed at once", check(), 403)
+
+	e.now = e.now.Add(11 * time.Minute)
+	want(t, "asks for the password", strings.Contains(b.post(ip+"/admin/apps", "name", "Y", "key", "y", "path", "/y", "local", "8765").body, "Confirm it"), true)
+	want(t, "nothing saved before that", e.s.cfg().App("y") == nil, true)
 }
 
 func TestExpiredTemporaryPassword(t *testing.T) {

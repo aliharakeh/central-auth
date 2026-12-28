@@ -6,7 +6,7 @@ dashboard. One Go program, one SQLite file, no external identity provider.
 Everything is in one binary, `central-auth`:
 
 - `central-auth serve` runs the service: login pages, dashboard and NGINX's session check.
-- The other commands create the first admin, render the NGINX files, make backups and check the setup. Run it without arguments for the list.
+- The other commands create the first admin, put the apps into NGINX, make backups and check the setup. Run it without arguments for the list.
 
 NGINX is still needed in front of it to protect the apps.
 
@@ -31,7 +31,8 @@ The address is one setting, `auth_host`, so a domain can come later. In short:
 2. Build the program with `./build.sh linux/amd64` and copy it to the server.
 3. Install the tools on the server: `sudo apt install nginx certbot`.
 4. Write the config, start the service, and get the certificate.
-5. Create the first admin, then add your apps.
+5. Create the first admin.
+6. Start your apps, and add each in the dashboard with a name and a local address: `app1` and `http://localhost:8765` become `https://your-address/app1`.
 
 The [setup guide](docs/install.md) has every command. With Claude Code, open this
 repository and ask it to "set up central-auth on my server".

@@ -27,19 +27,21 @@ type Rule struct {
 // path on auth_host, such as /app1.
 type App struct {
 	Key  string `json:"key"`
-	Name string `json:"name"`
-	Host string `json:"host"`
-	Path string `json:"path"`
+	Name string `json:"name,omitempty"`
+	Host string `json:"host,omitempty"`
+	Path string `json:"path,omitempty"`
 	// KeepPath sends requests to the app with Path still in front. By default
 	// NGINX removes it, so the app sees /page instead of /app1/page.
-	KeepPath     bool   `json:"keep_path"`
+	KeepPath     bool   `json:"keep_path,omitempty"`
 	Upstream     string `json:"upstream"`
-	UpstreamHost string `json:"upstream_host"`
-	MaxBodyMB    int    `json:"max_body_mb"`
+	UpstreamHost string `json:"upstream_host,omitempty"`
+	MaxBodyMB    int    `json:"max_body_mb,omitempty"`
 	// PassCookies lets the app use its own cookies. Login cookies are always
 	// removed.
-	PassCookies bool   `json:"pass_cookies"`
-	Rules       []Rule `json:"rules"`
+	PassCookies bool   `json:"pass_cookies,omitempty"`
+	Rules       []Rule `json:"rules,omitempty"`
+	// Managed apps come from the dashboard, the others from the config file.
+	Managed bool `json:"-"`
 }
 
 // UpstreamPort returns the port the app listens on.
@@ -73,6 +75,9 @@ type Config struct {
 	// DevHTTP serves plain HTTP cookies and URLs. It is only accepted when
 	// every hostname is localhost.
 	DevHTTP bool `json:"dev_http"`
+
+	// AppsHash identifies the content of the apps file.
+	AppsHash string `json:"-"`
 }
 
 var (
@@ -104,6 +109,11 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("%s: unexpected data after the configuration", path)
 	}
+	managed, sum, err := readApps(c.AppsFile())
+	if err != nil {
+		return nil, err
+	}
+	c.Apps, c.AppsHash = append(c.Apps, managed...), sum
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -202,7 +212,10 @@ func (c *Config) Validate() error {
 		}
 		u, err := url.Parse(a.Upstream)
 		if err != nil || u.Scheme != "http" || u.Port() == "" || a.Upstream != "http://"+u.Host || !isLoopback(u.Hostname()) {
-			bad("%s.upstream: must look like http://127.0.0.1:8765 (apps must only listen on loopback)", f)
+			bad("%s.upstream: must look like http://127.0.0.1:8765, an address of this server without a path", f)
+		}
+		if a.Upstream == "http://"+c.PublicListen || a.Upstream == "http://"+c.VerifyListen {
+			bad("%s.upstream: this port belongs to the login service", f)
 		}
 		if a.UpstreamHost != "" && !hostRE.MatchString(a.UpstreamHost) {
 			bad("%s.upstream_host: invalid hostname", f)
