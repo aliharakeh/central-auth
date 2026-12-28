@@ -7,6 +7,10 @@
 3. After login, the login host issues a code. It works once, for 30 seconds, for one app and one browser.
 4. The app host swaps the code for its own cookie.
 
+An app with a `path` shares the login host, so it needs no cookie and no code of
+its own: after login the browser returns to the app, and NGINX checks the login
+cookie. Every request is still checked for a role in that app.
+
 Cookies hold random 256-bit tokens. Roles stay in the database and are read on
 every request, so changes apply immediately. The database stores only SHA-256
 hashes of tokens.
@@ -19,7 +23,7 @@ hashes of tokens.
 | Password guessing | Growing delays per account and network address, up to 15 minutes; 60 attempts a minute in total from unknown browsers; NGINX limits |
 | Locking out a real user by guessing | Browsers that signed in before have a separate allowance |
 | Finding out usernames | Same message and same hashing work for every failure |
-| One hacked app attacking others | Separate `__Host-` cookie per app; login cookies are never forwarded |
+| One hacked app attacking others | Separate `__Host-` cookie per app with its own host (see Limits for apps with a `path`); login cookies are never forwarded |
 | Users forging identity headers | NGINX overwrites them, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
 | Forged requests from other sites | Origin check on every change, for this service and for the apps |
 | Redirect abuse | Only paths on configured apps are accepted |
@@ -31,6 +35,8 @@ hashes of tokens.
 
 - There is no second factor. A phished or reused password works until it is reset.
 - A hacked app can misuse the sessions of people while they use it.
+- Apps with a `path` share one browser origin with each other, the login page and the dashboard. The server still checks roles per app, but browsers do not separate the apps: a script in one hacked app can act in the others, and in the dashboard, as the person who has it open. It can also show a convincing login form. NGINX keeps such apps from setting login cookies, clearing the browser's data or installing a service worker for the whole address. Use this only for apps you trust, and give apps their own hostnames once there is a domain.
+- A self-signed certificate does not protect against someone who can intercept the connection.
 - Root access to the server defeats everything.
 - Open WebSocket connections and running downloads continue after logout. New requests are refused.
 - Apps receive no cookies unless `pass_cookies` is set. Then they get their own, and NGINX removes the login cookies. Such an app must take the user from `X-Auth-User` on every request, not from its own cookie: that cookie survives a logout, and the next person may use the same browser.

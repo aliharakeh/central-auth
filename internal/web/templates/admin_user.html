@@ -25,7 +25,7 @@
 <section><h2 id="sessions">Sessions</h2>
 {{if .Data.Sessions}}<div class="table" role="region" aria-labelledby="sessions" tabindex="0"><table>
 <thead><tr><th scope="col">Last active</th><th scope="col">Signed in</th><th scope="col">IP</th><th scope="col">Apps</th><th scope="col">Browser</th></tr></thead>
-<tbody>{{range .Data.Sessions}}<tr><th scope="row" class="time">{{time .LastSeen}}</th><td data-label="Signed in" class="time">{{time .Created}}</td><td data-label="IP">{{.IP}}</td><td data-label="Apps">{{or .Apps "none"}}</td><td data-label="Browser" class="agent">{{.UserAgent}}</td></tr>{{end}}</tbody>
+<tbody>{{range .Data.Sessions}}<tr><th scope="row" class="time">{{time .LastSeen}}</th><td data-label="Signed in" class="time">{{time .Created}}</td><td data-label="IP">{{.IP}}</td><td data-label="Apps">{{opened .Apps}}</td><td data-label="Browser" class="agent">{{.UserAgent}}</td></tr>{{end}}</tbody>
 </table></div>
 <form method="post" action="{{$base}}/end-sessions"><button class="danger">End all sessions of {{$u.Username}}</button></form>
 {{else}}<p class="empty">Not signed in.</p>{{end}}</section>

@@ -301,16 +301,15 @@ func certificate(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	hosts := []string{cfg.AuthHost}
-	for _, a := range cfg.Apps {
-		hosts = append(hosts, a.Host)
-	}
-	for _, h := range hosts {
+	for _, h := range cfg.Hosts() {
 		if err := crt.VerifyHostname(h); err != nil {
 			return err
 		}
 	}
-	if left := time.Until(crt.NotAfter); left < 10*24*time.Hour {
+	// Certificates for IP addresses last under a week, so 10 days cannot be
+	// the limit for every certificate.
+	limit := min(10*24*time.Hour, crt.NotAfter.Sub(crt.NotBefore)/3)
+	if left := time.Until(crt.NotAfter); left < limit {
 		return fmt.Errorf("expires %s; check that renewal works", crt.NotAfter.Format(time.DateOnly))
 	}
 	return nil

@@ -23,11 +23,16 @@ type Rule struct {
 	Roles []string `json:"roles"`
 }
 
-// App is one protected application.
+// App is one protected application. It has either a hostname of its own, or a
+// path on auth_host, such as /app1.
 type App struct {
-	Key          string `json:"key"`
-	Name         string `json:"name"`
-	Host         string `json:"host"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Host string `json:"host"`
+	Path string `json:"path"`
+	// KeepPath sends requests to the app with Path still in front. By default
+	// NGINX removes it, so the app sees /page instead of /app1/page.
+	KeepPath     bool   `json:"keep_path"`
 	Upstream     string `json:"upstream"`
 	UpstreamHost string `json:"upstream_host"`
 	MaxBodyMB    int    `json:"max_body_mb"`
@@ -49,6 +54,8 @@ type TLS struct {
 }
 
 type Config struct {
+	// AuthHost is the hostname or IPv4 address of the login pages, and of
+	// every app that has a path.
 	AuthHost        string   `json:"auth_host"`
 	Database        string   `json:"database"`
 	PublicListen    string   `json:"public_listen"`
@@ -70,10 +77,17 @@ type Config struct {
 
 var (
 	hostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
-	pathRE = regexp.MustCompile(`^/[A-Za-z0-9/_.-]*$`)
+	// appPathRE allows one path segment, so that app paths cannot overlap.
+	appPathRE = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	numericRE = regexp.MustCompile(`(^|\.)[0-9]+$`)
+	pathRE    = regexp.MustCompile(`^/[A-Za-z0-9/_.-]*$`)
 	// NameRE limits app keys and role names to header-safe characters.
 	NameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
+
+// reservedPaths are the service's own pages on auth_host.
+var reservedPaths = map[string]bool{"/account": true, "/admin": true, "/authorize": true, "/login": true,
+	"/logout": true, "/static": true, "/verify": true}
 
 func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
@@ -125,7 +139,9 @@ func (c *Config) Validate() error {
 			}
 		}
 		if len(name) > 253 || !hostRE.MatchString(name) {
-			bad("%s: invalid lowercase hostname %q", field, h)
+			bad("%s: invalid lowercase hostname or IPv4 address %q", field, h)
+		} else if numericRE.MatchString(name) && !isIP(name) {
+			bad("%s: %q is neither a hostname nor an IPv4 address", field, h)
 		}
 		if hosts[h] {
 			bad("%s: hostname %q is used twice", field, h)
@@ -151,7 +167,7 @@ func (c *Config) Validate() error {
 			bad("tls.%s: must be an absolute path without special characters", p.f)
 		}
 	}
-	keys := map[string]bool{}
+	keys, appPaths := map[string]bool{}, map[string]bool{}
 	for i := range c.Apps {
 		a := &c.Apps[i]
 		f := fmt.Sprintf("apps[%d]", i)
@@ -165,7 +181,25 @@ func (c *Config) Validate() error {
 		if a.Name == "" {
 			a.Name = a.Key
 		}
-		checkHost(f+".host", a.Host)
+		switch {
+		case a.Host != "" && a.Path != "" || a.Host == "" && a.Path == "":
+			bad("%s: set either host or path", f)
+		case a.Host != "":
+			checkHost(f+".host", a.Host)
+			if a.KeepPath {
+				bad("%s.keep_path: only works together with path", f)
+			}
+		default:
+			p := strings.ToLower(a.Path)
+			if !appPathRE.MatchString(a.Path) {
+				bad("%s.path: must look like /app1, with letters, digits, dashes and underscores", f)
+			} else if reservedPaths[p] {
+				bad("%s.path: %q belongs to the login service", f, a.Path)
+			} else if appPaths[p] {
+				bad("%s.path: %q is used twice", f, a.Path)
+			}
+			appPaths[p] = true
+		}
 		u, err := url.Parse(a.Upstream)
 		if err != nil || u.Scheme != "http" || u.Port() == "" || a.Upstream != "http://"+u.Host || !isLoopback(u.Hostname()) {
 			bad("%s.upstream: must look like http://127.0.0.1:8765 (apps must only listen on loopback)", f)
@@ -196,6 +230,11 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func isIP(h string) bool {
+	_, err := netip.ParseAddr(h)
+	return err == nil
 }
 
 func isLoopback(h string) bool {
@@ -253,6 +292,31 @@ func (c *Config) Origin(host string) string {
 	return "https://" + host
 }
 
+// ByIP reports whether auth_host is an IP address instead of a hostname.
+func (c *Config) ByIP() bool { return isIP(c.AuthHost) }
+
+// AppHost returns the hostname or IP address in the app's public address.
+func (c *Config) AppHost(a App) string {
+	if a.Path != "" {
+		return c.AuthHost
+	}
+	return a.Host
+}
+
+// AppURL returns the app's public address, without a slash at the end.
+func (c *Config) AppURL(a App) string { return c.Origin(c.AppHost(a)) + a.Path }
+
+// Hosts returns every public hostname or IP address once, auth_host first.
+func (c *Config) Hosts() []string {
+	hosts := []string{c.AuthHost}
+	for _, a := range c.Apps {
+		if a.Host != "" {
+			hosts = append(hosts, a.Host)
+		}
+	}
+	return hosts
+}
+
 func (c *Config) App(key string) *App {
 	for i := range c.Apps {
 		if c.Apps[i].Key == key {
@@ -262,9 +326,10 @@ func (c *Config) App(key string) *App {
 	return nil
 }
 
+// AppByHost finds the app that has host for itself.
 func (c *Config) AppByHost(host string) *App {
 	for i := range c.Apps {
-		if c.Apps[i].Host == host {
+		if host != "" && c.Apps[i].Host == host {
 			return &c.Apps[i]
 		}
 	}

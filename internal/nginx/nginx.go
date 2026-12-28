@@ -24,6 +24,22 @@ const (
 	HTTPSFile = "central-auth-https.conf"
 )
 
+// site is one location that leads to an app.
+type site struct {
+	config.App
+	Public string // hostname or IP address in the browser
+	Below  string // path of the location inside the app, such as / or /settings
+}
+
+// Self matches every address by which the app may call itself in a redirect.
+func (s site) Self() string {
+	names := []string{regexp.QuoteMeta(s.Public), regexp.QuoteMeta(strings.TrimSuffix(strings.TrimPrefix(s.Upstream, "http://"), ":"+s.UpstreamPort()))}
+	if s.UpstreamHost != "" {
+		names = append(names, regexp.QuoteMeta(s.UpstreamHost))
+	}
+	return "https?://(?:" + strings.Join(names, "|") + ")(?::" + s.UpstreamPort() + ")?"
+}
+
 // Render returns the files by name.
 func Render(c *config.Config) (map[string]string, error) {
 	if c.DevHTTP {
@@ -32,13 +48,13 @@ func Render(c *config.Config) (map[string]string, error) {
 	if c.TLS.Certificate == "" || c.TLS.Key == "" || c.TLS.ACMEWebroot == "" {
 		return nil, errors.New("tls.certificate, tls.key and tls.acme_webroot are required")
 	}
-	hosts := []string{c.AuthHost}
-	longHost := len(c.AuthHost) > 40
-	for _, a := range c.Apps {
-		hosts = append(hosts, a.Host)
-		longHost = longHost || len(a.Host) > 40
+	hosts := c.Hosts()
+	longHost := false
+	for _, h := range hosts {
+		longHost = longHost || len(h) > 40
 	}
-	funcs := template.FuncMap{"join": strings.Join, "quote": regexp.QuoteMeta}
+	funcs := template.FuncMap{"join": strings.Join, "quote": regexp.QuoteMeta,
+		"site": func(a config.App, below string) site { return site{a, c.AppHost(a), below} }}
 	out := map[string]string{}
 	for name, text := range map[string]string{HTTPFile: httpTmpl, HTTPSFile: httpsTmpl} {
 		t, err := template.New(name).Funcs(funcs).Parse(text)

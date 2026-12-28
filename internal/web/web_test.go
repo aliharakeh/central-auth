@@ -28,10 +28,15 @@ type env struct {
 
 func setup(t *testing.T) *env {
 	t.Helper()
+	return setupApps(t, "auth.example.com", config.App{Key: "one", Host: "one.example.com", Upstream: "http://127.0.0.1:81"},
+		config.App{Key: "two", Host: "two.example.com", Upstream: "http://127.0.0.1:82"})
+}
+
+func setupApps(t *testing.T, authHost string, apps ...config.App) *env {
+	t.Helper()
 	t.Parallel()
-	cfg := &config.Config{AuthHost: "auth.example.com", Database: "x", PublicListen: "127.0.0.1:1", VerifyListen: "127.0.0.1:2",
-		Apps: []config.App{{Key: "one", Host: "one.example.com", Upstream: "http://127.0.0.1:81"},
-			{Key: "two", Host: "two.example.com", Upstream: "http://127.0.0.1:82"}}}
+	cfg := &config.Config{AuthHost: authHost, Database: "x", PublicListen: "127.0.0.1:1", VerifyListen: "127.0.0.1:2",
+		Apps: apps}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -236,6 +241,76 @@ func TestLoginOnceForAllApps(t *testing.T) {
 	b.post("https://one.example.com/.auth/logout")
 	want(t, "other app after logout", b.check("two", nil).StatusCode, 401)
 	want(t, "service after logout", b.get(auth+"/account").loc, auth+"/login")
+}
+
+// Without a domain, apps are paths on the address of the login.
+func TestAppsWithPaths(t *testing.T) {
+	const ip = "https://203.0.113.10"
+	e := setupApps(t, "203.0.113.10", config.App{Key: "one", Path: "/app1", Upstream: "http://127.0.0.1:81"},
+		config.App{Key: "two", Path: "/app2", Upstream: "http://127.0.0.1:82"})
+	e.user("lina", false, "one:editor")
+	b := e.browser()
+	check := func(app string, kv ...string) response {
+		h := map[string]string{"X-Auth-App": app, "X-Original-Method": "GET"}
+		for i := 0; i < len(kv); i += 2 {
+			h[kv[i]] = kv[i+1]
+		}
+		return b.send(e.s.Verify(), "GET", ip+"/verify", nil, h)
+	}
+	open := func(app, uri string) response {
+		return b.send(e.s.Public(), "GET", ip+"/.auth/start", nil,
+			map[string]string{"X-Auth-App": app, "X-Original-URI": uri, "Sec-Fetch-Mode": "navigate"})
+	}
+	want(t, "anonymous", check("one").StatusCode, 401)
+	want(t, "unknown app", open("nope", "/").StatusCode, 404)
+	want(t, "background request", b.send(e.s.Public(), "GET", ip+"/.auth/start", nil,
+		map[string]string{"X-Auth-App": "one", "Sec-Fetch-Mode": "cors"}).StatusCode, 401)
+
+	r := b.get(open("one", "/app1/docs?a=1&b=2").loc) // authorize
+	want(t, "asks for a login", strings.HasPrefix(r.loc, ip+"/login?"), true)
+	form := url.Values{"username": {"lina"}, "password": {goodPassword}}
+	for _, m := range regexp.MustCompile(`type="hidden" name="(\w+)" value="([^"]*)"`).FindAllStringSubmatch(b.get(r.loc).body, -1) {
+		form.Set(m[1], strings.ReplaceAll(m[2], "&amp;", "&"))
+	}
+	r = b.send(e.s.Public(), "POST", ip+"/login", form, nil)
+	want(t, "returns to the page", b.get(r.loc).loc, ip+"/app1/docs?a=1&b=2")
+
+	v := check("one")
+	want(t, "session", v.StatusCode, 200)
+	want(t, "user", v.Header.Get("X-Auth-User"), "lina")
+	want(t, "app roles", v.Header.Get("X-Auth-App-Roles"), "editor")
+	want(t, "app without a role", check("two").StatusCode, 403)
+	want(t, "no access page", b.get(open("two", "/app2/").loc).StatusCode, 403)
+	want(t, "own form", check("one", "X-Original-Method", "POST", "Origin", ip).StatusCode, 200)
+	want(t, "form from elsewhere", check("one", "X-Original-Method", "POST", "Origin", "https://evil.example").StatusCode, 403)
+	want(t, "link to the app", strings.Contains(b.get(ip+"/").body, `href="`+ip+`/app1/"`), true)
+
+	for uri, next := range map[string]string{"/app2/x": "/app1/", "/app10": "/app1/", "//evil": "/app1/", "/app1": "/app1", "/app1?a": "/app1?a"} {
+		want(t, "return to "+uri, b.get(open("one", uri).loc).loc, ip+next)
+	}
+
+	want(t, "sign-out page", b.get(ip+"/.auth/logout").StatusCode, 200)
+	b.post(ip + "/.auth/logout")
+	want(t, "after sign-out", check("one").StatusCode, 401)
+
+	// A temporary password must be changed before any app opens.
+	hash, _ := password.Hash(context.Background(), goodPassword)
+	id, err := e.st.CreateUser("newbie", hash, false, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.grant(id, "staff")
+	want(t, "temporary login", b.post(ip+"/login", "username", "newbie", "password", goodPassword).loc, ip+"/account")
+	want(t, "temporary password", check("one").StatusCode, 401)
+	r = b.get(open("one", "/app1/").loc)
+	want(t, "must change it", strings.HasPrefix(r.loc, ip+"/account?app=one"), true)
+	const other = "copper walnut river fog"
+	r = b.post(r.loc, "current", goodPassword, "new", other, "confirm", other)
+	want(t, "then opens the app", b.get(r.loc).loc, ip+"/app1/")
+	want(t, "session after the change", check("one").StatusCode, 200)
+
+	e.st.Close()
+	want(t, "database gone", check("one").StatusCode, 500)
 }
 
 func TestStolenCodeNeedsSameBrowser(t *testing.T) {

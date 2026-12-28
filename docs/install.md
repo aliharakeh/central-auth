@@ -1,18 +1,41 @@
 # Set up central-auth on a server
 
-This takes a fresh Ubuntu server to a working login page at
-`https://auth.example.com`, ready for apps to be added. Replace `example.com`
-with your domain everywhere.
+This takes a fresh Ubuntu server to a working login page, ready for apps to be
+added. It works with a domain, or with only the server's IP address.
+
+## One address for everything
+
+The public address is set in one place: `auth_host` in the config. It is either
+a hostname or an IPv4 address. The NGINX files, the login, the links and the
+address of every app with a `path` follow from it.
+
+| | Without a domain | With a domain |
+|---|---|---|
+| `auth_host` | `203.0.113.10`, your server's IP | `auth.example.com` or `example.com` |
+| Login and dashboard | `https://203.0.113.10/`, `/admin` | `https://auth.example.com/`, `/admin` |
+| App with `"path": "/app1"` | `https://203.0.113.10/app1` | `https://auth.example.com/app1` |
+| App with `"host": "app1.example.com"` | Not possible | `https://app1.example.com` |
+
+To start with the IP and move later, change `auth_host` and follow
+[Move from the IP address to a domain](#move-from-the-ip-address-to-a-domain).
+
+The commands below use `$ADDRESS`. Set it on your computer and on the server, in
+every new terminal:
+
+```sh
+ADDRESS=203.0.113.10        # or: ADDRESS=auth.example.com
+```
 
 It was tested on a clean Ubuntu 24.04 with NGINX 1.24, using a private test
-certificate authority instead of Let's Encrypt. Debian and IPv6 traffic are untested.
+certificate authority instead of Let's Encrypt. Debian and IPv6 traffic are
+untested. So is requesting a certificate for an IP address from Let's Encrypt.
 
 ## Before you start
 
 You need:
 
 - A server with Ubuntu 24.04, a public IP address, and a user who can run `sudo`.
-- A domain whose DNS records you can edit.
+- A domain whose DNS records you can edit, or a public IPv4 address that stays the same.
 - This repository on your own computer, to build the program. The server does not need it.
 
 What gets installed, and why:
@@ -25,6 +48,8 @@ What gets installed, and why:
 | `central-auth` | Server | The login service: one file, with its database built in |
 
 ## 1. Point DNS at the server
+
+Skip this step if you use the IP address.
 
 Create an `A` record for `auth.example.com` with the server's IPv4 address. Each
 app needs a record of its own later. A wildcard record, `*.example.com`, covers all of them.
@@ -51,7 +76,7 @@ cd central-auth
 Use `linux/arm64` if `uname -m` on the server prints `aarch64`. Copy the result to the server:
 
 ```sh
-scp bin/central-auth-linux-amd64 YOU@SERVER:central-auth
+scp bin/central-auth-linux-amd64 "YOU@$ADDRESS:central-auth"
 ```
 
 Everything from here on happens **on the server**, in the directory that holds the copied file.
@@ -67,6 +92,16 @@ nginx -V 2>&1 | grep -o with-http_auth_request_module
 
 The third command removes NGINX's welcome page, which would clash with the
 generated files. The last one must print `with-http_auth_request_module`.
+
+**With an IP address** you need certbot 5.4 or newer, and Ubuntu 24.04 packages an
+older one. Install it from snap instead:
+
+```sh
+sudo apt remove -y certbot
+sudo snap install --classic certbot
+sudo ln -s /snap/bin/certbot /usr/local/bin/certbot
+certbot --version
+```
 
 If the server has a firewall, open ports 80 and 443, also in your provider's
 control panel. With `ufw`: `sudo ufw allow 'Nginx Full'`. Leave every app's port closed.
@@ -84,7 +119,7 @@ sudo nano /etc/central-auth/config.json
 
 In the editor:
 
-1. Set `auth_host` to your login hostname.
+1. Set `auth_host` to the value of `$ADDRESS`: a hostname or an IPv4 address, without `https://`.
 2. Replace the two example apps with an empty list: `"apps": []`. Apps come later.
 3. If `cat /proc/net/if_inet6` says there is no such file, add `"disable_ipv6": true,`. Otherwise NGINX will not start.
 
@@ -92,7 +127,7 @@ The rest can stay as it is:
 
 | Setting | Meaning |
 |---|---|
-| `auth_host` | Hostname of the login page and dashboard |
+| `auth_host` | Hostname or IPv4 address of the login page, the dashboard and every app with a `path` |
 | `database` | Where accounts, roles and sessions are kept |
 | `public_listen`, `verify_listen` | Sockets through which NGINX reaches the service |
 | `session_idle_minutes` | Signs people out after this long without activity |
@@ -124,7 +159,7 @@ sudo systemctl restart nginx
 
 ## 6. Connect NGINX and get the certificate
 
-First plain HTTP, which certbot needs to prove that the hostname is yours:
+First plain HTTP, which certbot needs to prove that the address is yours:
 
 ```sh
 sudo central-auth nginx render /etc/central-auth/nginx
@@ -136,8 +171,16 @@ sudo nginx -t && sudo systemctl reload nginx
 Now the certificate. certbot asks for an email address and for your agreement to its terms:
 
 ```sh
-sudo certbot certonly --webroot -w /var/www/letsencrypt --cert-name central-auth -d auth.example.com
+# with a domain
+sudo certbot certonly --webroot -w /var/www/letsencrypt --cert-name central-auth -d "$ADDRESS"
+
+# with an IP address
+sudo certbot certonly --webroot -w /var/www/letsencrypt --cert-name central-auth \
+  --preferred-profile shortlived --ip-address "$ADDRESS"
 ```
+
+A certificate for an IP address lasts only about six days. certbot renews it by
+itself, so make sure that the dry run below works.
 
 Then HTTPS, and a reload of NGINX after every renewal:
 
@@ -152,6 +195,20 @@ sudo certbot renew --dry-run
 If the server cannot be reached from the internet on port 80, use a certbot DNS
 plugin or your own CA, and point `tls` in the config at the resulting files.
 
+If no certificate can be had for the IP address, make one yourself. Browsers then
+show a warning that every user has to accept, and nobody can tell your server
+from an impostor, so use this only for a trial:
+
+```sh
+sudo install -d /etc/central-auth/tls
+sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj "/CN=$ADDRESS" -addext "subjectAltName=IP:$ADDRESS" \
+  -keyout /etc/central-auth/tls/key.pem -out /etc/central-auth/tls/cert.pem
+```
+
+Set `tls.certificate` and `tls.key` to these two files, render and restart as in
+"Apply" below, and link the HTTPS file as above. Leave out the renewal hook.
+
 ## 7. Create the first admin and check everything
 
 Run `central-auth` commands as its own user, never as plain root. Only `nginx render` is different.
@@ -163,13 +220,47 @@ sudo -u central-auth central-auth doctor
 
 `doctor` must show no line that starts with `PROBLEM`. "skipped certificate" is normal.
 
-Open `https://auth.example.com`, sign in with the temporary password and choose
-your own. The dashboard is at `https://auth.example.com/admin`.
+Open `https://$ADDRESS` with your own address in it, sign in with the temporary password and choose
+your own. The dashboard is at `/admin` on the same address.
 
 ## 8. Add your apps
 
 Follow the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
 each app. It covers the app's code and, in its step 4, the server.
+
+Without a domain, give each app a `path` instead of a `host`:
+
+```json
+"auth_host": "203.0.113.10",
+"apps": [
+  { "key": "app1", "name": "App 1", "path": "/app1", "upstream": "http://127.0.0.1:8765" },
+  { "key": "app2", "name": "App 2", "path": "/app2", "upstream": "http://127.0.0.1:8766" }
+]
+```
+
+These are the entries to change; keep the rest of the file. Then
+`https://203.0.113.10/app1` and `https://203.0.113.10/app2` both ask for a login
+first, and one login opens both. New apps on the same address need no new certificate.
+
+Apps on one address are less separated from each other than apps with their own
+hostnames. Only put apps there that you trust, see [Limits](security.md#limits).
+
+## Move from the IP address to a domain
+
+1. Point the domain at the server, as in step 1.
+2. Change `auth_host` in `/etc/central-auth/config.json` to the hostname. Leave the apps as they are.
+3. Apply: render, restart, reload.
+4. Set `ADDRESS` to the hostname and request the certificate with the domain command from step 6. Answer yes if certbot asks to replace the old one, then run `sudo systemctl reload nginx`.
+5. Run `doctor`.
+
+Until step 4 is done, browsers warn about the certificate. Users, passwords and
+roles stay. Everyone signs in again, because cookies belong to an address. The IP
+address stops working. With a self-signed certificate, also set `tls` back to the
+files in `/etc/letsencrypt/live/central-auth/` after certbot has made them, and
+install the renewal hook from step 6.
+
+Later you can give an app its own hostname by replacing `path` with `host`. Its
+roles stay, because they belong to `key`.
 
 ## Everyday tasks
 

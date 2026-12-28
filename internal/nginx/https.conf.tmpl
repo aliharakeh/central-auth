@@ -23,6 +23,7 @@
         proxy_set_header Connection "";
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Original-URI "";
+        proxy_set_header X-Auth-App "";
 {{- end}}
 
 upstream central_auth_public {
@@ -55,7 +56,7 @@ map $central_auth_upgrade $central_auth_connection {
 }
 
 # For apps with pass_cookies: the browser's cookies without the login cookies.
-# If one is still there after both steps, the app gets no cookies.
+# If one is still there after these steps, the app gets no cookies.
 map $http_cookie $central_auth_cookies_1 {
     default $http_cookie;
     "~^(?<ca_a1>.*?)(?:^|;\s*)__Host-ca_session=[^;]*(?<ca_b1>.*)$" $ca_a1$ca_b1;
@@ -64,8 +65,12 @@ map $central_auth_cookies_1 $central_auth_cookies_2 {
     default $central_auth_cookies_1;
     "~^(?<ca_a2>.*?)(?:^|;\s*)__Host-ca_state=[^;]*(?<ca_b2>.*)$" $ca_a2$ca_b2;
 }
-map $central_auth_cookies_2 $central_auth_app_cookies {
+map $central_auth_cookies_2 $central_auth_cookies_3 {
     default $central_auth_cookies_2;
+    "~^(?<ca_a3>.*?)(?:^|;\s*)__Host-ca_device=[^;]*(?<ca_b3>.*)$" $ca_a3$ca_b3;
+}
+map $central_auth_cookies_3 $central_auth_app_cookies {
+    default $central_auth_cookies_3;
     "~*__Host-ca_" "";
     "~^;\s*(?<ca_c>.*)$" $ca_c;
 }
@@ -73,16 +78,123 @@ map $central_auth_cookies_2 $central_auth_app_cookies {
 # Leaves out query strings, which can hold one-time codes.
 log_format central_auth '$remote_addr [$time_iso8601] $host "$request_method $uri" $status $body_bytes_sent $request_time';
 
+{{if .C.ByIP -}}
+# Browsers name no host in the TLS handshake with an IP address, so NGINX uses
+# this server's certificate. Requests for {{.C.AuthHost}} then reach the server below,
+# and requests for any other host get no answer.
+{{- else -}}
 # Unknown hostnames: refuse the TLS handshake.
+{{- end}}
 server {
     listen 443 ssl http2 default_server;
 {{- if not .C.DisableIPv6}}
     listen [::]:443 ssl http2 default_server;
 {{- end}}
     server_name _;
+{{- if .C.ByIP}}
+    ssl_certificate     {{.C.TLS.Certificate}};
+    ssl_certificate_key {{.C.TLS.Key}};
+    ssl_protocols TLSv1.3;
+    ssl_session_cache shared:central_auth_tls:5m;
+    ssl_session_timeout 1h;
+    ssl_session_tickets off;
+    server_tokens off;
+    return 444;
+{{- else}}
     ssl_protocols TLSv1.3;
     ssl_reject_handshake on;
+{{- end}}
 }
+{{- define "verify"}}
+        internal;
+        proxy_pass http://central_auth_verify/verify;
+        proxy_http_version 1.1;
+        proxy_method GET;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection "";
+        proxy_set_header Upgrade "";
+        proxy_set_header Host central-auth;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Original-Method $request_method;
+        proxy_set_header X-Original-Upgrade $http_upgrade;
+{{- end}}
+{{- define "app"}}
+        error_page 401 = {{if .Path}}/_central_auth_{{.Key}}_start{{else}}/.auth/start{{end}};
+
+        auth_request_set $ca_user    $upstream_http_x_auth_user;
+        auth_request_set $ca_app     $upstream_http_x_auth_app;
+        auth_request_set $ca_general $upstream_http_x_auth_general_roles;
+        auth_request_set $ca_roles   $upstream_http_x_auth_app_roles;
+
+        # These replace anything the browser sent under the same names.
+        proxy_set_header X-Auth-User          $ca_user;
+        proxy_set_header X-Auth-App           $ca_app;
+        proxy_set_header X-Auth-General-Roles $ca_general;
+        proxy_set_header X-Auth-App-Roles     $ca_roles;
+        proxy_set_header X-Auth-Require       "";
+
+        # Apps never see login cookies.
+{{- if .PassCookies}}
+        proxy_set_header Cookie $central_auth_app_cookies;
+{{- else}} This removes every cookie.
+        proxy_set_header Cookie "";
+{{- end}}
+
+        proxy_set_header Host {{or .UpstreamHost .Public}};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host {{.Public}};
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Prefix "{{if not .KeepPath}}{{.Path}}{{end}}";
+        proxy_set_header Upgrade $central_auth_upgrade;
+        proxy_set_header Connection $central_auth_connection;
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        # Pass data on as it arrives, for live updates and streamed answers.
+        proxy_buffering off;
+{{- if .Path}}
+        proxy_pass {{.Upstream}}{{if not .KeepPath}}{{.Below}}{{end}};
+        client_max_body_size {{.MaxBodyMB}}m;
+        client_body_timeout 60s;
+
+        # Correct redirects that name the app's private address or lack its path.
+{{- if .KeepPath}}
+        proxy_redirect "~^{{.Self}}(/.*)$" https://{{.Public}}$1;
+{{- else}}
+        proxy_redirect "~^(?:{{.Self}})?({{.Path}}(?:[/?#].*)?|/\.auth/.*)$" https://{{.Public}}$1;
+        proxy_redirect "~^(?:{{.Self}})?(/.*)$" https://{{.Public}}{{.Path}}$1;
+{{- end}}
+
+        # The apps share one address, so keep each away from what is not its own.
+        proxy_hide_header Service-Worker-Allowed;
+        proxy_hide_header Clear-Site-Data;
+{{- if .PassCookies}}
+        proxy_cookie_path "~^(?!{{.Path}}(?:/|$))/?(.*)$" "{{.Path}}/$1";
+{{- else}}
+        proxy_hide_header Set-Cookie;
+{{- end}}
+{{- else}}
+        proxy_pass {{.Upstream}};
+{{- end}}
+{{- if and .UpstreamHost (not .Path)}}
+        # The app does not know its public name, so correct its redirects.
+        proxy_redirect default;
+        proxy_redirect "~^https?://{{quote .UpstreamHost}}(?::{{.UpstreamPort}})?(/.*)$" https://{{.Public}}$1;
+{{- end}}
+{{- end}}
+{{- define "start"}}
+        internal;
+        access_log /var/log/nginx/central-auth.log central_auth;
+        proxy_pass http://central_auth_public/.auth/start;
+        proxy_http_version 1.1;
+        proxy_method GET;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Original-URI $request_uri;
+{{- end}}
 
 # ---- Login pages and dashboard ----
 server {
@@ -118,63 +230,50 @@ server {
         limit_req zone=central_auth_pages burst=30 nodelay;
 {{- template "public" .}}
         proxy_set_header Host {{.C.AuthHost}};
+    }{{range $app := .C.Apps}}{{if .Path}}
+
+    # ---- {{$app.Key}}, at {{$app.Path}} ----
+    location = /_central_auth_{{$app.Key}} {
+{{- template "verify"}}
+        proxy_set_header X-Auth-App {{$app.Key}};
+        proxy_set_header X-Auth-Require "";
     }
+
+    # Reached only when the session check answers 401.
+    location = /_central_auth_{{$app.Key}}_start {
+{{- template "start"}}
+        proxy_set_header Host {{$.C.AuthHost}};
+        proxy_set_header X-Auth-App {{$app.Key}};
+    }
+{{range $i, $rule := $app.Rules}}
+    # Requires one of: {{join $rule.Roles ", "}}
+    location = /_central_auth_{{$app.Key}}_rule_{{$i}} {
+{{- template "verify"}}
+        proxy_set_header X-Auth-App {{$app.Key}};
+        proxy_set_header X-Auth-Require "{{join $rule.Roles ","}}";
+    }
+
+    location ^~ {{$app.Path}}{{$rule.Path}} {
+        auth_request /_central_auth_{{$app.Key}}_rule_{{$i}};
+{{- template "app" site $app $rule.Path}}
+    }
+{{end}}
+    location = {{$app.Path}} {
+{{- if $app.KeepPath}}
+        auth_request /_central_auth_{{$app.Key}};
+{{- template "app" site $app "/"}}
+{{- else}}
+        return 307 https://{{$.C.AuthHost}}{{$app.Path}}/$is_args$args;
+{{- end}}
+    }
+
+    location ^~ {{$app.Path}}/ {
+        auth_request /_central_auth_{{$app.Key}};
+{{- template "app" site $app "/"}}
+    }
+{{- end}}{{end}}
 }
-{{- define "verify"}}
-        internal;
-        proxy_pass http://central_auth_verify/verify;
-        proxy_http_version 1.1;
-        proxy_method GET;
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length "";
-        proxy_set_header Connection "";
-        proxy_set_header Upgrade "";
-        proxy_set_header Host central-auth;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Original-Method $request_method;
-        proxy_set_header X-Original-Upgrade $http_upgrade;
-{{- end}}
-{{- define "app"}}
-        error_page 401 = /.auth/start;
-
-        auth_request_set $ca_user    $upstream_http_x_auth_user;
-        auth_request_set $ca_app     $upstream_http_x_auth_app;
-        auth_request_set $ca_general $upstream_http_x_auth_general_roles;
-        auth_request_set $ca_roles   $upstream_http_x_auth_app_roles;
-
-        # These replace anything the browser sent under the same names.
-        proxy_set_header X-Auth-User          $ca_user;
-        proxy_set_header X-Auth-App           $ca_app;
-        proxy_set_header X-Auth-General-Roles $ca_general;
-        proxy_set_header X-Auth-App-Roles     $ca_roles;
-        proxy_set_header X-Auth-Require       "";
-
-        # Apps never see login cookies.
-{{- if .PassCookies}}
-        proxy_set_header Cookie $central_auth_app_cookies;
-{{- else}} This removes every cookie.
-        proxy_set_header Cookie "";
-{{- end}}
-
-        proxy_set_header Host {{or .UpstreamHost .Host}};
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Host {{.Host}};
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade $central_auth_upgrade;
-        proxy_set_header Connection $central_auth_connection;
-        proxy_http_version 1.1;
-        proxy_read_timeout 300s;
-        # Pass data on as it arrives, for live updates and streamed answers.
-        proxy_buffering off;
-        proxy_pass {{.Upstream}};
-{{- if .UpstreamHost}}
-        # The app does not know its public name, so correct its redirects.
-        proxy_redirect default;
-        proxy_redirect "~^https?://{{quote .UpstreamHost}}(?::{{.UpstreamPort}})?(/.*)$" https://{{.Host}}$1;
-{{- end}}
-{{- end}}
-{{range $app := .C.Apps}}
+{{range $app := .C.Apps}}{{if not .Path}}
 # ---- {{$app.Key}} ----
 server {
 {{- template "tls" $.C}}
@@ -190,17 +289,8 @@ server {
 
     # Reached only when the session check answers 401.
     location = /.auth/start {
-        internal;
-        access_log /var/log/nginx/central-auth.log central_auth;
-        proxy_pass http://central_auth_public/.auth/start;
-        proxy_http_version 1.1;
-        proxy_method GET;
-        proxy_pass_request_body off;
-        proxy_set_header Content-Length "";
-        proxy_set_header Connection "";
+{{- template "start"}}
         proxy_set_header Host {{$app.Host}};
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Original-URI $request_uri;
     }
 
     location ^~ /.auth/ {
@@ -220,12 +310,12 @@ server {
 
     location ^~ {{$rule.Path}} {
         auth_request /_central_auth_rule_{{$i}};
-{{- template "app" $app}}
+{{- template "app" site $app $rule.Path}}
     }
 {{end}}
     location / {
         auth_request /_central_auth;
-{{- template "app" $app}}
+{{- template "app" site $app "/"}}
     }
 }
-{{end}}
+{{end}}{{end}}

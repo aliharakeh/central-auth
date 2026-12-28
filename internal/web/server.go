@@ -57,7 +57,9 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 	// The login form redirects through the apps, which form-action must permit.
 	formAction := "'self' " + cfg.Origin(cfg.AuthHost)
 	for _, a := range cfg.Apps {
-		formAction += " " + cfg.Origin(a.Host)
+		if a.Host != "" {
+			formAction += " " + cfg.Origin(a.Host)
+		}
 	}
 	s.csp = "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action " + formAction
 
@@ -65,6 +67,18 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 		"time": func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
 		"join": func(v []string) string { return strings.Join(v, ", ") },
 		"list": func(v ...string) []string { return v },
+		"url":  cfg.AppURL,
+		"opened": func(apps string) string {
+			if apps != "" {
+				return apps
+			}
+			for _, a := range cfg.Apps {
+				if a.Path != "" { // these use the central session directly
+					return "not recorded"
+				}
+			}
+			return "none"
+		},
 	}
 	files, err := templateFS.ReadDir("templates")
 	if err != nil {
@@ -263,17 +277,31 @@ func safeNext(n string) string {
 	return n
 }
 
-// flow remembers which app a login is for.
+// appNext is safeNext for one app: a page of another app on the same address
+// becomes the app's own start page.
+func appNext(a *config.App, n string) string {
+	n = safeNext(n)
+	if a.Path != "" && n != a.Path && !strings.HasPrefix(n, a.Path+"/") && !strings.HasPrefix(n, a.Path+"?") {
+		return a.Path + "/"
+	}
+	return n
+}
+
+// flow remembers which app a login is for. Apps with a path need no State.
 type flow struct{ App, State, Next string }
 
 var stateRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (s *Server) flow(r *http.Request) flow {
 	f := flow{r.FormValue("app"), r.FormValue("state"), r.FormValue("next")}
-	if s.cfg.App(f.App) == nil || !stateRE.MatchString(f.State) {
+	app := s.cfg.App(f.App)
+	if app == nil || app.Path == "" && !stateRE.MatchString(f.State) {
 		return flow{}
 	}
-	f.Next = safeNext(f.Next)
+	if app.Path != "" {
+		f.State = ""
+	}
+	f.Next = appNext(app, f.Next)
 	return f
 }
 

@@ -49,6 +49,12 @@ the `certbot` command at the top of `central-auth-http.conf` and reload NGINX
 again. It cannot be done before the first reload, because NGINX must already
 answer for the new hostname.
 
+## Change the address
+
+`auth_host` is the only place that holds the login's hostname or IP address. Apps
+with a `path` follow it. To move from the IP address to a domain, follow "Move from
+the IP address to a domain" in `docs/install.md`. Everyone has to sign in again.
+
 ## Upgrade
 
 1. Run the tests, then build as in step 2 of `docs/install.md`.
@@ -75,6 +81,9 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | "No access" after login | The user has no general role and no role in that app |
 | 403 on some pages | A path rule, or a request from another origin |
 | "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |
+| No answer at all, or "empty reply" | The address in the browser is not `auth_host` or an app's `host` |
+| Certificate for an IP address has expired | It lasts about six days. Check `sudo certbot renew --dry-run`, and that certbot is 5.4 or newer |
+| An app below a path has no styles, or its links lead to "Page not found" | The app does not know its path. See "Apps below a path" in the `central-auth-connect-app` skill |
 | 421 | Hostname missing from the config, or the service was not restarted |
 | 429 | Login delays or NGINX limits. An admin can clear a user's delays |
 | 404 on `/admin` | Not an auth-admin |

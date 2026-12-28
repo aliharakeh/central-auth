@@ -61,6 +61,9 @@ install NGINX on the user's own machine for this.
 CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
 ```
 
+`TestLive` covers apps with their own hostnames, `TestLiveIP` a server with only an
+IP address and apps below paths.
+
 ## Where things are
 
 | Path | Contents |

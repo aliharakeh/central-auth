@@ -26,13 +26,50 @@ func TestValidate(t *testing.T) {
 		"rule without roles":      func(c *Config) { c.Apps[0].Rules = []Rule{{"/a", nil}} },
 		"rule on login paths":     func(c *Config) { c.Apps[0].Rules = []Rule{{"/.auth/x", []string{"x"}}} },
 		"injection in cert path":  func(c *Config) { c.TLS.Certificate = "/a;b" },
-		"bad network":             func(c *Config) { c.AdminAllowCIDRs = []string{"all"} },
+		"wrong ip address":        func(c *Config) { c.AuthHost = "203.0.113.500" },
+		"host and path":           func(c *Config) { c.Apps[0].Path = "/one" },
+		"neither host nor path":   func(c *Config) { c.Apps[0].Host = "" },
+		"path of the login":       func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/admin" },
+		"login path, other case":  func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/Login" },
+		"reserved prefix":         func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/.auth" },
+		"root path":               func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/" },
+		"nested path":             func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/a/b" },
+		"injection in path":       func(c *Config) { c.Apps[0].Host, c.Apps[0].Path = "", "/a{" },
+		"keep_path without path":  func(c *Config) { c.Apps[0].KeepPath = true },
+		"duplicate path": func(c *Config) {
+			c.Apps[0].Host, c.Apps[0].Path = "", "/a"
+			c.Apps = append(c.Apps, App{Key: "two", Path: "/a", Upstream: "http://127.0.0.1:8766"})
+		},
+		"bad network": func(c *Config) { c.AdminAllowCIDRs = []string{"all"} },
 	} {
 		c := valid()
 		change(&c)
 		if c.Validate() == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestAppAddresses(t *testing.T) {
+	c := valid()
+	c.Apps = append(c.Apps, App{Key: "two", Path: "/two", Upstream: "http://127.0.0.1:8766"})
+	for _, host := range []string{"203.0.113.10", "example.com"} { // only this changes with a new domain
+		c.AuthHost = host
+		if err := c.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.AppURL(c.Apps[1]); got != "https://"+host+"/two" {
+			t.Error(got)
+		}
+		if c.ByIP() != (host == "203.0.113.10") {
+			t.Error("ByIP is wrong for", host)
+		}
+	}
+	if got := c.AppURL(c.Apps[0]); got != "https://one.example.com" {
+		t.Error(got)
+	}
+	if len(c.Hosts()) != 2 || c.AppByHost("") != nil {
+		t.Error("an app with a path has no host of its own")
 	}
 }
 

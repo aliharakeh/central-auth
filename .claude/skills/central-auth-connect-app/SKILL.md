@@ -18,6 +18,10 @@ browser -> https://reports.example.com -> NGINX -> app on 127.0.0.1:8770
                                             +-> central-auth: who is this, which roles?
 ```
 
+Without a domain, or by choice, an app sits below a path on the address of the
+login instead: `https://203.0.113.10/reports`. Both work the same, except where
+this guide says otherwise.
+
 Steps 1 to 3 happen in the app, step 4 on the server, step 5 in the dashboard.
 
 ## 1. Settle the basics
@@ -27,7 +31,8 @@ Choose these with the user:
 | Value | Example | Rules |
 |---|---|---|
 | Key | `reports` | Lowercase letters, digits, dashes, at most 32 characters. Permanent: roles are stored under it |
-| Hostname | `reports.example.com` | One per app. Two apps cannot share one |
+| Hostname, or | `reports.example.com` | One per app. Two apps cannot share one. Keeps apps better separated, so prefer it if there is a domain |
+| Path | `/reports` | On the login's address, IP or domain. One level: letters, digits, `-` and `_`. Not `/admin`, `/login`, `/logout`, `/account`, `/authorize`, `/static` or `/verify` |
 | Port | `8770` | Free on the server |
 | Own cookies? | no | Yes if the app or its framework uses sessions, CSRF cookies or preferences |
 | Restricted parts? | `/settings` for `manager` | Optional |
@@ -35,9 +40,31 @@ Choose these with the user:
 The app must follow these rules:
 
 - **Listen on `127.0.0.1` only**, never `0.0.0.0`. Otherwise people can walk around the login and send their own headers. In Docker, publish the port as `127.0.0.1:8770:8770`.
-- Serve from the root of its hostname, not from a sub-path.
+- With a hostname, serve from its root, not from a sub-path. With a path, see "Apps below a path".
 - Do not use the paths `/.auth/` and `/_central_auth`. They belong to the login.
 - Remove any login page, password form or user registration of its own.
+
+### Apps below a path
+
+By default NGINX removes the path: a request for `/reports/list` reaches the app
+as `/list`, with the header `X-Forwarded-Prefix: /reports`. The app keeps its
+routes, but the browser needs the path in every link, form, script and image.
+NGINX corrects redirects and cookie paths, not the pages. So the app must do one of these:
+
+| Way | How |
+|---|---|
+| Relative addresses | `href="list"` and `fetch("api/items")`, without a slash in front |
+| Let the framework read `X-Forwarded-Prefix` | Flask: `app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)` from `werkzeug.middleware.proxy_fix`, and `url_for` for every link |
+| Set the path at build time, and `"keep_path": true` on the server | Next.js: `basePath: "/reports"`. The app then receives `/reports/list` unchanged |
+| Set the path for the built files only | Vite: `base: "/reports/"`. The files are requested without the path, so leave `keep_path` out |
+
+With `keep_path` the app must answer at the path itself. Its own cookies cannot
+have a name that starts with `__Host-`. An encoded slash, `%2F`, reaches the app
+as `/` unless `keep_path` is set.
+
+Apps on one address share it in the browser: `localStorage` is common to all, so
+put the app's key in front of names there. A script in one app can call the others
+as the same user. Only put apps there that you trust.
 
 ## 2. Read the user in the app
 
@@ -115,7 +142,7 @@ In any other language, do the same: one check in front of every route.
 
 ## 3. Finish and test the app
 
-**Sign-out:** link to `/.auth/logout`, on the app's own hostname. It asks for
+**Sign-out:** link to `/.auth/logout`, exactly so, also for an app below a path. It asks for
 confirmation and signs the user out of every app.
 
 ```html
@@ -134,7 +161,7 @@ async function api(url, options) {
 ```
 
 **Other origins:** changes (POST, PUT, PATCH, DELETE) and WebSockets that come from
-another hostname get 403, including from a sibling app. Call the API from the same hostname.
+another hostname get 403, including from a sibling app with its own hostname. Call the API from the same hostname.
 
 WebSockets, server-sent events and streamed responses work. Other protocol upgrades do not.
 
@@ -157,7 +184,7 @@ This needs `sudo` on the central-auth server. Without it, send the server's admi
 the values from step 1 and the config entry below. **Ask before changing a live
 server.** The restart makes all apps unavailable for a moment, but keeps people signed in.
 
-1. **DNS:** the app's hostname must point to the server. Skip this if there is a wildcard record.
+1. **DNS:** the app's hostname must point to the server. Skip this if there is a wildcard record, or if the app has a path.
 
 2. **Run the app** as a service under its own user, not as `www-data` or `central-auth`.
    For example `/etc/systemd/system/reports.service`:
@@ -194,14 +221,19 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
    }
    ```
 
+   For an app below a path, write `"path": "/reports"` in place of `host`. The
+   address in front of it is the `auth_host` at the top of the file.
+
    | Field | Meaning |
    |---|---|
-   | `key`, `name`, `host` | From step 1. `name` is what users see and defaults to `key` |
+   | `key`, `name` | From step 1. `name` is what users see and defaults to `key` |
+   | `host` or `path` | From step 1. Exactly one of them |
+   | `keep_path` | Only with `path`. `true` leaves the path in the requests the app receives |
    | `upstream` | `http://`, a loopback IP and a port, with no path |
    | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
-   | `rules` | Optional. Requests below `path` need one of `roles`, general or app. For broad sections; check sensitive actions in the app too |
+   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, general or app. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
    | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
-   | `upstream_host` | `Host` header sent to the app. Defaults to `host`. Set it only if the app insists on another, such as `127.0.0.1` |
+   | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
 
    Unknown fields are rejected.
 
@@ -215,7 +247,7 @@ server.** The restart makes all apps unavailable for a moment, but keeps people 
 
    If `render` reports an error, fix it first: the service does not start with a broken config.
 
-5. **Extend the certificate** if the hostname is new. This comes after the reload,
+5. **Extend the certificate** if the hostname is new. An app with a path needs nothing here. This comes after the reload,
    because NGINX must already answer for the new hostname. This prints the
    command with every hostname. Run it with `sudo` in front, and confirm that the certificate may be updated:
 
@@ -253,6 +285,7 @@ Changes count from the next request on.
 | Symptom | Likely cause |
 |---|---|
 | Browser warns about the certificate | The hostname is not on it. Do step 4.5 |
+| No styles or images, or links lead to "Page not found" | The app is below a path and does not use it. See "Apps below a path" |
 | 502 | The app is not running, or listens on another port |
 | "No access" | The user has no role in this app |
 | 403 on some pages only | A path rule, the app's own role check, or a request from another hostname |

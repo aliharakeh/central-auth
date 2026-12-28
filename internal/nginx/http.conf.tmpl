@@ -3,9 +3,15 @@
 # Plain HTTP: answers certificate challenges and redirects everything else.
 # Install this file first. It works before any certificate exists.
 #
+{{- if .C.ByIP}}
+# Certificates for IP addresses need certbot 5.4 or newer.
+{{- end}}
 # Then request one certificate for all hosts:
 #   certbot certonly --webroot -w {{.C.TLS.ACMEWebroot}} --cert-name central-auth \
-#     {{range $i, $h := .Hosts}}{{if $i}} {{end}}-d {{$h}}{{end}}
+{{- if .C.ByIP}}
+#     --preferred-profile shortlived \
+{{- end}}
+#     {{range $i, $h := .Hosts}}{{if $i}} -d {{$h}}{{else if $.C.ByIP}}--ip-address {{$h}}{{else}}-d {{$h}}{{end}}{{end}}
 {{- if .LongHost}}
 
 # A hostname is too long for the default of 64. If NGINX reports a duplicate,
