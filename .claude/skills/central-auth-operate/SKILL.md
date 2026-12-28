@@ -1,12 +1,12 @@
 ---
 name: central-auth-operate
-description: Install, configure, back up, restore, upgrade or troubleshoot a central-auth server, including its NGINX files, certificate and systemd unit. Use when deploying to a server, applying a config change, recovering a locked-out admin, or finding out why logins or apps fail there.
+description: Configure, back up, restore, upgrade or troubleshoot a running central-auth server, including its NGINX files, certificate and systemd unit. Use when applying a config change, recovering a locked-out admin, or finding out why logins or apps fail there.
 ---
 
 # Operate central-auth on a server
 
-To install, follow `docs/install.md` step by step. It was tested on Ubuntu 24.04
-with NGINX 1.24.
+For a first installation use the `central-auth-setup` skill, and to add an app
+use `central-auth-connect-app`.
 
 ## Rules
 
@@ -44,12 +44,14 @@ sudo -u central-auth central-auth doctor
 ```
 
 If `render` reports an error, fix it before restarting: the service refuses to
-start with an invalid config. For a new hostname, extend the certificate with
-the `certbot` command at the top of `central-auth-http.conf` before reloading.
+start with an invalid config. For a new hostname, now extend the certificate with
+the `certbot` command at the top of `central-auth-http.conf` and reload NGINX
+again. It cannot be done before the first reload, because NGINX must already
+answer for the new hostname.
 
 ## Upgrade
 
-1. Run the tests, then build as in step 1 of `docs/install.md`.
+1. Run the tests, then build as in step 2 of `docs/install.md`.
 2. Back up the database.
 3. Keep the old binary, install the new one and restart the service.
 4. Render the NGINX files again, test and reload, then run `doctor`.

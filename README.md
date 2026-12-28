@@ -10,7 +10,50 @@ Everything is in one binary, `central-auth`:
 
 NGINX is still needed in front of it to protect the apps.
 
+## Guides
+
+| I want to | Read |
+|---|---|
+| Try it on my computer | [Below](#try-it-on-your-computer) |
+| Set up the service on a server | [Setup guide](docs/install.md) |
+| Put an app behind the login | [App guide](.claude/skills/central-auth-connect-app/SKILL.md) |
+| Back up, upgrade or fix a server | [Operations guide](.claude/skills/central-auth-operate/SKILL.md) |
+| Know how it is protected | [Security design and limits](docs/security.md) |
+| Work on this code | [AGENTS.md](AGENTS.md) and [Develop](#develop) |
+
+## Set it up on a server
+
+You need an Ubuntu server, a domain, and Go on your own computer. In short:
+
+1. Point `auth.example.com` at the server.
+2. Build the program with `./build.sh linux/amd64` and copy it to the server.
+3. Install the tools on the server: `sudo apt install nginx certbot`.
+4. Write the config, start the service, and get the certificate.
+5. Create the first admin, then add your apps.
+
+The [setup guide](docs/install.md) has every command. With Claude Code, open this
+repository and ask it to "set up central-auth on my server".
+
+## Use it in your apps
+
+An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
+from request headers. The [app guide](.claude/skills/central-auth-connect-app/SKILL.md)
+has code for Python and Node, a helper for testing on your computer, and the server steps.
+
+The guide is also a self-contained skill for AI agents. Copy it into the app's repository:
+
+```sh
+mkdir -p ../your-app/.claude/skills
+cp -r .claude/skills/central-auth-connect-app ../your-app/.claude/skills/
+```
+
+Then ask Claude Code there to "put this app behind central-auth". For other
+agents, mention the file in the app's `AGENTS.md`.
+
 ## Build
+
+This needs [Go](https://go.dev/dl/) 1.21 or newer, which downloads the exact
+version it needs.
 
 ```sh
 ./build.sh                # Linux and Windows, 64-bit Intel/AMD, into bin/
@@ -50,12 +93,6 @@ X-Auth-App-Roles: editor,viewer
 ```
 
 Link to `/.auth/logout` on the app's own host to offer sign-out.
-
-## More
-
-- [Install on a server](docs/install.md)
-- [Security design and limits](docs/security.md)
-- [Guide for AI agents](AGENTS.md)
 
 ## Develop
 
