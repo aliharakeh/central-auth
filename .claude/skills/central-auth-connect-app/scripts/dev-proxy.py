@@ -18,7 +18,7 @@ p.add_argument("--app-roles", default="", help="comma-separated roles of this ap
 p.add_argument("--general-roles", default="", help="comma-separated, such as editor")
 args = p.parse_args()
 target = urllib.parse.urlsplit(args.app)
-# Like central-auth, the app roles header also has the general roles.
+# Like central-auth, the app roles header also has the shared roles.
 identity = {"X-Auth-User": args.user, "X-Auth-App": args.key,
             "X-Auth-App-Roles": ",".join(filter(None, [args.general_roles, args.app_roles])),
             "X-Auth-General-Roles": args.general_roles}

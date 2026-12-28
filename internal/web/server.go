@@ -62,8 +62,16 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 		return nil, err
 	}
 	funcs := template.FuncMap{
-		"time": func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
-		"join": func(v []string) string { return strings.Join(v, ", ") },
+		"time":  func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
+		"join":  func(v []string) string { return strings.Join(v, ", ") },
+		"label": label,
+		"labels": func(names []string) string {
+			var out []string
+			for _, n := range names {
+				out = append(out, label(n))
+			}
+			return strings.Join(out, ", ")
+		},
 		"list": func(v ...string) []string { return v },
 		"url":  func(a config.App) string { return s.cfg().AppURL(a) },
 		"opened": func(apps string) string {

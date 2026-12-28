@@ -21,7 +21,7 @@ import (
 var (
 	ErrNotFound  = errors.New("not found")
 	ErrExists    = errors.New("already exists")
-	ErrLastAdmin = errors.New("this is the last active auth admin")
+	ErrLastAdmin = errors.New("this is the last active system admin")
 	ErrInvalid   = errors.New("invalid value")
 )
 
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS users(
   created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS roles(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  app TEXT NOT NULL,            -- '' is a general role, which can be given in every app
+  app TEXT NOT NULL,            -- '' is a shared role, which can be given in every app
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   UNIQUE(app, name));
@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS grants(  -- a role counts only in the app it was give
   role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
   PRIMARY KEY(user_id, app, role_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS grants_role ON grants(role_id);
+CREATE TABLE IF NOT EXISTS role_hints(  -- what a shared role means in one app
+  app TEXT NOT NULL,
+  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  hint TEXT NOT NULL,
+  PRIMARY KEY(app, role_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_admins(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   app TEXT NOT NULL,
@@ -198,11 +203,45 @@ func (s *Store) Seed(apps []string) error {
 				return err
 			}
 		}
-		return migrate(tx, apps)
+		if err := migrate(tx, apps); err != nil {
+			return err
+		}
+		return describe(tx)
 	})
 }
 
-// migrate replaces the table user_roles, in which a general role counted in
+// describe gives the starting roles a hint, once and only where there is none.
+func describe(tx *sql.Tx) error {
+	r, err := tx.Exec(`INSERT OR IGNORE INTO meta(key) VALUES('seeded:hints')`)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	hints := map[string]string{
+		"viewer":  "Can open the app and look. Cannot change anything.",
+		"editor":  "Can look, and add and change content. Cannot delete it or change settings.",
+		"manager": "Can add, change and delete content, and change the settings of the app. Cannot manage people.",
+	}
+	// Older versions started with these two, whose names promise too much.
+	var old bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM meta WHERE key='seeded:')`).Scan(&old); err != nil {
+		return err
+	}
+	if old {
+		hints["admin"] = "From an older version. Opens the app, but does not make anyone a system admin or app admin."
+		hints["staff"] = "From an older version. Opens the app. The app decides what else it allows."
+	}
+	for name, hint := range hints {
+		if _, err := tx.Exec(`UPDATE roles SET description=? WHERE app='' AND name=? AND description=''`, hint, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrate replaces the table user_roles, in which a shared role counted in
 // every app. Everyone keeps the access they had to the apps that exist now.
 func migrate(tx *sql.Tx, apps []string) error {
 	var old int
@@ -219,7 +258,7 @@ func migrate(tx *sql.Tx, apps []string) error {
 		`INSERT OR IGNORE INTO grants(user_id,app,role_id)
 			SELECT ur.user_id,r.app,r.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.app<>''`,
 		// Every app used to start with its own viewer, editor and manager. They
-		// are general roles now, so the untouched copies are merged into those.
+		// are shared roles now, so the untouched copies are merged into those.
 		`INSERT OR IGNORE INTO grants(user_id,app,role_id)
 			SELECT gr.user_id,gr.app,g.id FROM grants gr JOIN roles r ON r.id=gr.role_id JOIN roles g ON g.app='' AND g.name=r.name
 			WHERE r.app<>'' AND r.description='' AND r.name IN ('viewer','editor','manager')`,
@@ -311,7 +350,7 @@ func (s *Store) SetPassword(id int64, hash string, tempFor time.Duration) error 
 	})
 }
 
-// guarded runs a change and rolls it back if no active auth admin would remain.
+// guarded runs a change and rolls it back if no active system admin would remain.
 func (s *Store) guarded(id int64, stmts ...string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		var isAdmin bool
@@ -364,9 +403,32 @@ type Role struct {
 	Holders     int
 }
 
+// roleOrder puts the starting roles in the order of what they allow.
+const roleOrder = `app,CASE WHEN app<>'' THEN 0 WHEN name='viewer' THEN 1 WHEN name='editor' THEN 2 WHEN name='manager' THEN 3 ELSE 4 END,name`
+
 func (s *Store) Roles() ([]Role, error) {
 	return query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.ID, &v.App, &v.Name, &v.Description, &v.Holders) },
-		`SELECT id,app,name,description,(SELECT count(DISTINCT user_id) FROM grants WHERE role_id=roles.id) FROM roles ORDER BY app,name`)
+		`SELECT id,app,name,description,(SELECT count(DISTINCT user_id) FROM grants WHERE role_id=roles.id) FROM roles ORDER BY `+roleOrder)
+}
+
+// AppRoles returns the roles that can be given in the app, shared ones first,
+// each with what it means there.
+func (s *Store) AppRoles(app string) ([]Role, error) {
+	return query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.ID, &v.App, &v.Name, &v.Description) },
+		`SELECT id,app,name,coalesce((SELECT hint FROM role_hints h WHERE h.role_id=roles.id AND h.app=?1),description)
+		FROM roles WHERE app IN ('',?1) ORDER BY `+roleOrder, app)
+}
+
+// SetHint says what a shared role means in one app. An empty hint, or the
+// usual one, goes back to the role's own description.
+func (s *Store) SetHint(app string, roleID int64, hint string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM role_hints WHERE app=? AND role_id=?`, app, roleID); err != nil || hint == "" {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO role_hints(app,role_id,hint) SELECT ?1,id,?3 FROM roles WHERE id=?2 AND app='' AND description<>?3`, app, roleID, hint)
+		return err
+	})
 }
 
 // CreateRole refuses a name that would mean two roles in one app.
@@ -402,7 +464,7 @@ func (s *Store) RoleHolders(id int64) ([]Holder, error) {
 type Grant struct {
 	App     string
 	RoleIDs []int64
-	Admin   bool // app administrator
+	Admin   bool // app admin
 }
 
 // Has reports whether the role was given.
@@ -441,7 +503,7 @@ func (s *Store) SetRoles(userID int64, app string, roleIDs []int64) error {
 	return s.tx(func(tx *sql.Tx) error { return setRoles(tx, userID, Grant{App: app, RoleIDs: roleIDs}) })
 }
 
-// SetGrants replaces roles and app administrators' rights in the given apps.
+// SetGrants replaces roles and app admins' rights in the given apps.
 // What the user has in other apps stays.
 func (s *Store) SetGrants(userID int64, grants []Grant) error {
 	return s.tx(func(tx *sql.Tx) error {

@@ -26,8 +26,8 @@ import (
 const usage = `Usage: central-auth [-config FILE] COMMAND
 
   serve                run the service
-  admin create NAME    create an auth admin with a temporary password
-  admin recover NAME   re-enable NAME, make it an auth admin, reset its password
+  admin create NAME    create a system admin with a temporary password
+  admin recover NAME   re-enable NAME, make it a system admin, reset its password
   nginx render DIR     write the NGINX files to DIR (does not touch NGINX)
   apply                put the config and the dashboard's apps into NGINX: write
                        the files, test them and reload NGINX (needs root)
@@ -252,7 +252,7 @@ func doctor(cfg *config.Config, st *store.Store) error {
 	if err == nil && stats.Admins == 0 {
 		err = errors.New("none; run: central-auth admin create NAME")
 	}
-	report("active auth admin", err)
+	report("active system admin", err)
 
 	if runtime.GOOS != "windows" {
 		fi, err := os.Stat(cfg.Database)

@@ -1,10 +1,10 @@
 {{define "body"}}{{$d := .Data}}{{$p := $d.P}}{{$app := $d.App}}
 <section class="slim">
 {{if $p.Disabled}}<p class="badges"><span class="badge bad">Disabled: cannot open anything now</span></p>{{end}}
-{{if $p.Access.All}}<p>{{$p.Username}} has every role in {{$app.Name}}, as {{if $p.Access.AuthAdmin}}auth admin{{else}}app administrator{{end}}. Only an auth admin can change that. What you tick here counts once it ends.</p>{{end}}
+{{if $p.Access.All}}<p>{{$p.Username}} has every role in {{$app.Name}}, as {{if $p.Access.AuthAdmin}}system admin{{else}}app admin{{end}}. Only a system admin can change that. What you tick here counts once it ends.</p>{{end}}
 <form method="post" action="{{$d.Back}}/{{$p.ID}}">
 <fieldset><legend>Roles in {{$app.Name}}</legend>
-{{range $d.Roles}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if $d.Grant.Has .ID}} checked{{end}}><span>{{.Name}}{{with .Description}} <span class="muted">{{.}}</span>{{end}}</span></label>
+{{range $d.Roles}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if $d.Grant.Has .ID}} checked{{end}}><span>{{label .Name}}<span class="does">{{or .Description "No hint yet."}}</span></span></label>
 {{else}}<p class="muted">No roles.</p>{{end}}</fieldset>
 <button>Save roles</button></form></section>
 {{if not $p.Access.All}}<section class="slim"><h2>Remove access</h2><p>Takes away all roles in {{$app.Name}}. The account and its other apps stay.</p>

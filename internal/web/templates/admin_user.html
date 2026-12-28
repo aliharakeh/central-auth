@@ -1,23 +1,24 @@
 {{define "body"}}{{$u := .Data.U}}{{$base := printf "/admin/users/%d" $u.ID}}
 <section><h2>Account</h2>
-<p class="badges">{{if $u.Disabled}}<span class="badge bad">Disabled</span>{{else}}<span class="badge ok">Active</span>{{if $u.MustChange}}<span class="badge warn">Temporary password until {{time $u.TempExpires}}</span>{{end}}{{end}}{{if $u.AuthAdmin}}<span class="badge info">Auth admin: manages this dashboard and has every role in every app</span>{{end}}</p>
+<p class="badges">{{if $u.Disabled}}<span class="badge bad">Disabled</span>{{else}}<span class="badge ok">Active</span>{{if $u.MustChange}}<span class="badge warn">Temporary password until {{time $u.TempExpires}}</span>{{end}}{{end}}{{if $u.AuthAdmin}}<span class="badge info">System admin</span>{{end}}</p>
 <div class="actions">
 <form method="post" action="{{$base}}/reset"><button class="quiet">Reset password</button></form>
 <form method="post" action="{{$base}}/unlock"><button class="quiet">Clear login delays</button></form>
-{{if $u.AuthAdmin}}<form method="post" action="{{$base}}/revoke-admin"><button class="quiet">Remove auth-admin</button></form>
-{{else}}<form method="post" action="{{$base}}/grant-admin"><button class="quiet">Make auth-admin</button></form>{{end}}
+{{if $u.AuthAdmin}}<form method="post" action="{{$base}}/revoke-admin"><button class="quiet">Remove system admin</button></form>
+{{else}}<form method="post" action="{{$base}}/grant-admin"><button class="quiet">Make system admin</button></form>{{end}}
 {{if $u.Disabled}}<form method="post" action="{{$base}}/enable"><button class="quiet">Enable</button></form>
 {{else}}<form method="post" action="{{$base}}/disable"><button class="danger">Disable</button></form>{{end}}
 <a class="button danger" href="{{$base}}/delete">Delete…</a>
-</div></section>
+</div>
+<p class="hint">A system admin manages this whole service: users, passwords, apps and roles. They have every role in every app.</p></section>
 <section><h2>Apps and roles</h2>
-<p>Any role in an app opens that app. An app administrator has every role in the app, and manages its people and its own roles.{{if $u.AuthAdmin}} {{$u.Username}} is an auth admin, so what you tick here only counts once that ends.{{end}}{{if $u.Disabled}} {{$u.Username}} is disabled and cannot open anything now.{{end}}</p>
+<p>One role is enough to open an app. Without a role, the app stays closed.{{if $u.AuthAdmin}} {{$u.Username}} is a system admin and has every role already, so what you tick here only counts once that ends.{{end}}{{if $u.Disabled}} {{$u.Username}} is disabled and cannot open anything now.{{end}}</p>
 {{if .Data.Apps}}<form method="post" action="{{$base}}/roles">
 <div class="roles">{{range $a := .Data.Apps}}{{$key := $a.App.Key}}<fieldset><legend>{{$a.App.Name}}</legend><input type="hidden" name="app" value="{{$key}}">
 <p class="badges">{{if $u.Disabled}}<span class="badge bad">No access (disabled)</span>{{else if $a.Access.Allowed}}<span class="badge ok">Has access</span>{{else}}<span class="badge">No access</span>{{end}}</p>
-{{range $a.General}}<label class="check"><input type="checkbox" name="role" value="{{$key}}:{{.ID}}"{{if $a.Grant.Has .ID}} checked{{end}}><span>{{.Name}}{{with .Description}} <span class="muted">{{.}}</span>{{end}}</span></label>
-{{end}}{{range $a.Roles}}<label class="check"><input type="checkbox" name="role" value="{{$key}}:{{.ID}}"{{if $a.Grant.Has .ID}} checked{{end}}><span>{{.Name}} <span class="muted">{{or .Description "only in this app"}}</span></span></label>
-{{end}}<label class="check lead"><input type="checkbox" name="app_admin" value="{{$key}}"{{if $a.Grant.Admin}} checked{{end}}><span>App administrator</span></label>
+{{range $a.Roles}}<label class="check"><input type="checkbox" name="role" value="{{$key}}:{{.ID}}"{{if $a.Grant.Has .ID}} checked{{end}}><span>{{label .Name}}<span class="does">{{or .Description "No hint yet."}}</span></span></label>
+{{end}}<label class="check lead"><input type="checkbox" name="app_admin" value="{{$key}}"{{if $a.Grant.Admin}} checked{{end}}><span>App admin<span class="does">Has every role in this app. Decides who may open it and with which roles. Cannot create accounts or reset passwords.</span></span></label>
+<p><a href="/admin/apps/{{$key}}/people">Change these hints</a></p>
 </fieldset>{{end}}</div>
 <button>Save access</button></form>{{else}}<p class="empty">No apps yet. <a href="/admin/apps/new">Add an app</a> first.</p>{{end}}</section>
 <section><h2 id="sessions">Sessions</h2>

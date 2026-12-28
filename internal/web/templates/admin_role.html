@@ -1,9 +1,11 @@
 {{define "body"}}{{$r := .Data.Role}}
-<section class="slim"><h2>Description</h2><form method="post" action="{{.Data.Base}}/describe">
-<div class="field"><label for="description">Description</label><input id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off"></div>
-<button>Save description</button></form></section>
-<section class="slim"><h2>Delete this role</h2>
+{{$shared := and .Data.InApp (not $r.App)}}<section class="slim"><p>The app receives this role as <code>{{$r.Name}}</code>.</p><form method="post" action="{{.Data.Base}}/describe">
+<div class="field"><label for="description">What can they do{{if $shared}} in this app{{end}}?</label><input id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off" aria-describedby="does-hint">
+<p class="hint" id="does-hint">{{if $shared}}Only for this app. Leave it empty for the usual text.{{else if $r.App}}Shown wherever this role is given.{{else}}The usual text. An app can have its own, on its "People and roles" page.{{end}} It explains the role but does not change what the app allows.</p></div>
+<button>Save hint</button></form></section>
+{{if $shared}}<section class="slim"><h2>Who has it here</h2>{{if .Data.Holders}}<ul>{{range .Data.Holders}}<li>{{.Username}}</li>{{end}}</ul>{{else}}<p>Nobody was given this role here.</p>{{end}}</section>
+{{else}}<section class="slim"><h2>Delete this role</h2>
 {{if .Data.Holders}}<p>These users will lose it immediately:</p><ul>{{range .Data.Holders}}<li>{{if $.Admin}}<a href="/admin/users/{{.ID}}">{{.Username}}</a>{{else}}{{.Username}}{{end}}{{if not $r.App}} in {{.App}}{{end}}</li>{{end}}</ul>{{else}}<p>Nobody was given this role.</p>{{end}}
-<form method="post" action="{{.Data.Base}}/delete"><button class="danger">Delete role {{$r.Name}}</button></form></section>
-{{with $r.App}}<p><a href="/admin/apps/{{.}}/people">All roles and people of this app</a></p>{{end}}
+<form method="post" action="{{.Data.Base}}/delete"><button class="danger">Delete role {{label $r.Name}}</button></form></section>{{end}}
+{{with .Data.InApp}}<p><a href="/admin/apps/{{.}}/people">All roles and people of this app</a></p>{{end}}
 {{end}}

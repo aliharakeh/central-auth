@@ -217,9 +217,38 @@ func TestMigration(t *testing.T) {
 		for _, r := range roles {
 			names = append(names, r.App+":"+r.Name)
 		}
-		if got := strings.Join(names, " "); got != ":admin :editor :manager :staff :viewer gone:auditor one:auditor two:viewer" {
+		if got := strings.Join(names, " "); got != ":viewer :editor :manager :admin :staff gone:auditor one:auditor two:viewer" {
 			t.Error("roles:", got)
 		}
+	}
+}
+
+func TestHints(t *testing.T) {
+	s, _ := open(t)
+	s.Seed([]string{"one", "two"})
+	hint := func(app string) string {
+		t.Helper()
+		roles, err := s.AppRoles(app)
+		if err != nil || roles[0].Name != "viewer" {
+			t.Fatal(roles, err)
+		}
+		return roles[0].Description
+	}
+	usual := hint("one")
+	roles, _ := s.Roles()
+	id := roles[0].ID
+	if err := s.SetHint("one", id, "Can ask."); err != nil {
+		t.Fatal(err)
+	}
+	if hint("one") != "Can ask." || hint("two") != usual || usual == "" {
+		t.Error("hints:", hint("one"), hint("two"))
+	}
+	if s.SetHint("one", id, ""); hint("one") != usual {
+		t.Error("an empty hint did not restore the usual one")
+	}
+	s.DescribeRole(id, "")
+	if s.Seed(nil); hint("one") != "" {
+		t.Error("a removed hint came back")
 	}
 }
 
@@ -244,7 +273,7 @@ func TestGrantsStayInTheirApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a, _ := s.Access(u.ID, "two"); !a.AppAdmin || a.AuthAdmin {
-		t.Error("changing roles changed the app administrator")
+		t.Error("changing roles changed the app admin")
 	}
 	if a, _ := s.Access(u.ID, "one"); a.Allowed() {
 		t.Error("administrator of the wrong app")

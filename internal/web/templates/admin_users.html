@@ -12,7 +12,7 @@
 <thead><tr><th scope="col">Username</th><th scope="col">Status</th><th scope="col">Dashboard</th><th scope="col">Created</th></tr></thead>
 <tbody>{{range .Data.Users}}<tr><th scope="row"><a href="/admin/users/{{.ID}}">{{.Username}}</a></th>
 <td data-label="Status">{{if .Disabled}}<span class="badge bad">Disabled</span>{{else if .MustChange}}<span class="badge warn">Temporary password</span>{{else}}<span class="badge ok">Active</span>{{end}}</td>
-<td data-label="Dashboard">{{if .AuthAdmin}}<span class="badge info">Auth admin</span>{{else}}No{{end}}</td><td data-label="Created" class="time">{{time .Created}}</td></tr>{{end}}</tbody>
+<td data-label="Dashboard">{{if .AuthAdmin}}<span class="badge info">System admin</span>{{else}}No{{end}}</td><td data-label="Created" class="time">{{time .Created}}</td></tr>{{end}}</tbody>
 </table></div>{{else}}<p class="empty">No users match.</p>{{end}}
 </section>
 {{end}}

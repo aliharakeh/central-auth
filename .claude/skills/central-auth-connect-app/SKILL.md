@@ -86,11 +86,11 @@ Every request that reaches the app carries:
 | `X-Auth-User` | `lina` | Lowercase username. Use it as the user's id |
 | `X-Auth-App` | `reports` | The app's key |
 | `X-Auth-App-Roles` | `editor,librarian` | Every role the user has in this app. Comma-separated, missing if none |
-| `X-Auth-General-Roles` | `editor` | Those of them that are general roles, which exist in every app. Rarely needed |
+| `X-Auth-General-Roles` | `editor` | Those of them that are shared roles, which exist in every app. Rarely needed |
 
-General roles have the same name in every app, but are given per app: an editor
+Shared roles have the same name in every app, but are given per app: an editor
 here can be a viewer elsewhere. Use `viewer`, `editor` and `manager` where they fit,
-and app roles for what only this app knows. Auth admins and this app's
+and app roles for what only this app knows. System admins and this app's
 administrators arrive with every role that exists here, so check for roles only,
 and create each role that the app checks in the dashboard.
 
@@ -221,7 +221,7 @@ every program on the server is trusted.
 ## 4. Register the app on the server
 
 Running the app needs `sudo` on the central-auth server, adding it to the login
-needs an auth-admin in the dashboard. Without them, send the server's admin the
+needs a system admin in the dashboard. Without them, send the server's admin the
 values from step 1. **Ask before changing a live server.** A restart of central-auth, needed
 only for the config file, makes all apps unavailable for a moment, but keeps people signed in.
 
@@ -360,7 +360,7 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    | `keep_path` | Only with `path`. `true` leaves the path in the requests the app receives |
    | `upstream` | `http://`, a loopback IP and a port, with no path |
    | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
-   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, general or app. Auth admins and the app's administrators always pass. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
+   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, shared or app-only. System admins and the app's administrators always pass. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
    | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
    | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
 
@@ -395,15 +395,16 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
 
 ## 5. Give people access
 
-Only auth admins can open the new app yet. They have every role in every app. An
-auth admin opens `https://AUTH_HOST/admin`, then Users, then a user, and ticks what
+Only system admins can open the new app yet. They have every role in every app. A
+system admin opens `https://AUTH_HOST/admin`, then Users, then a user, and ticks what
 that user is in this app:
 
-- **General roles**, `viewer`, `editor` and `manager` to begin with. They count only in the app where they are ticked.
+- **Shared roles**, `viewer`, `editor` and `manager` to begin with. They count only in the app where they are ticked.
 - **App roles**, which exist in this app only. Create them on the app's page, "People and roles".
-- **App administrator**: has every role in this app, lets existing users into it, gives and takes their roles, and creates app roles. They cannot create accounts, appoint other administrators, or see other apps.
+- Then open "People and roles" of the app and check the hint of each role. It should say in plain words what the role allows in this app, because that is what people see.
+- **App admin**: has every role in this app, lets existing users into it, gives and takes their roles, and creates app roles. They cannot create accounts, appoint other administrators, or see other apps.
 
-An app administrator does this from the start page, "People and roles" next to the app.
+An app admin does this from the start page, "People and roles" next to the app.
 
 Changes count from the next request on.
 

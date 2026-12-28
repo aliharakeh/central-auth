@@ -50,7 +50,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	s.peopleRoutes(mux)
 }
 
-// admin admits only auth admins from allowed networks. Others get a 404.
+// admin admits only system admins from allowed networks. Others get a 404.
 func (s *Server) admin(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 		if !sess.User.AuthAdmin || !s.cfg().AdminAllowed(clientIP(r)) {
@@ -111,7 +111,7 @@ var notices = map[string]string{
 	"unlocked": "Login delays cleared.",
 	"ended":    "Sessions ended.",
 	"created":  "Role created.",
-	"app":      "App saved. Auth admins can open it. Give others a role in it to let them in.",
+	"app":      "App saved. System admins can open it. Give others a role in it to let them in.",
 	"checking": "Checking again. Reload this page in a moment.",
 	"removed":  "App removed. Its roles and people are kept, in case you add it again.",
 }
@@ -130,7 +130,7 @@ func (s *Server) problem(w http.ResponseWriter, r *http.Request, sess *store.Ses
 	status, msg := http.StatusConflict, ""
 	switch {
 	case errors.Is(err, store.ErrLastAdmin):
-		msg = "This is the last active auth admin. Make someone else an auth admin first."
+		msg = "This is the last active system admin. Make someone else a system admin first."
 	case errors.Is(err, store.ErrExists):
 		msg = "That name is already in use."
 	case errors.Is(err, store.ErrInvalid):
@@ -210,7 +210,7 @@ type roleGroup struct {
 	Roles []store.Role
 }
 
-// groups arranges roles by app, general roles first.
+// groups arranges roles by app, shared roles first.
 func (s *Server) groups(all []store.Role) []roleGroup {
 	var out []roleGroup
 	add := func(app, name string) {
@@ -222,46 +222,31 @@ func (s *Server) groups(all []store.Role) []roleGroup {
 		}
 		out = append(out, g)
 	}
-	add("", "General roles, for every app")
+	add("", "Shared roles, available in every app")
 	for _, a := range s.cfg().Apps {
-		add(a.Key, "Only in "+a.Name)
+		add(a.Key, "Roles only in "+a.Name)
 	}
 	return out
 }
 
 // userApp is one app on a user's page.
 type userApp struct {
-	App            config.App
-	Grant          store.Grant
-	General, Roles []store.Role
-	Access         store.Access
+	App    config.App
+	Grant  store.Grant
+	Roles  []store.Role
+	Access store.Access
 }
 
 func (s *Server) userApps(userID int64) ([]userApp, error) {
-	all, err := s.st.Roles()
-	if err != nil {
-		return nil, err
-	}
 	var out []userApp
 	for _, a := range s.cfg().Apps {
-		g, err := s.st.Grant(userID, a.Key)
-		if err != nil {
+		roles, err1 := s.st.AppRoles(a.Key)
+		g, err2 := s.st.Grant(userID, a.Key)
+		access, err3 := s.st.Access(userID, a.Key)
+		if err := errors.Join(err1, err2, err3); err != nil {
 			return nil, err
 		}
-		access, err := s.st.Access(userID, a.Key)
-		if err != nil {
-			return nil, err
-		}
-		ua := userApp{App: a, Grant: g, Access: access}
-		for _, role := range all {
-			switch role.App {
-			case "":
-				ua.General = append(ua.General, role)
-			case a.Key:
-				ua.Roles = append(ua.Roles, role)
-			}
-		}
-		out = append(out, ua)
+		out = append(out, userApp{App: a, Grant: g, Roles: roles, Access: access})
 	}
 	return out, nil
 }
@@ -324,6 +309,12 @@ func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *s
 	redirect(w, r, back+"?ok="+ok)
 }
 
+// label is how people read a role name: "report-reader" is "Report reader".
+func label(name string) string {
+	name = strings.ReplaceAll(name, "-", " ")
+	return strings.ToUpper(name[:min(1, len(name))]) + name[min(1, len(name)):]
+}
+
 func roleLabel(r store.Role) string {
 	if r.App == "" {
 		return r.Name
@@ -340,7 +331,7 @@ func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
 		if !slices.Contains(form["app"], a.Key) {
 			continue
 		}
-		can, err := s.appRoles(a.Key)
+		can, err := s.st.AppRoles(a.Key)
 		if err != nil {
 			return "", err
 		}
@@ -353,7 +344,7 @@ func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
 		ids, names := picked(can, ticked)
 		g := store.Grant{App: a.Key, RoleIDs: ids, Admin: slices.Contains(form["app_admin"], a.Key)}
 		if g.Admin {
-			names = append(names, "(app administrator)")
+			names = append(names, "(app admin)")
 		}
 		grants = append(grants, g)
 		now = append(now, a.Key+" now: "+orNone(names))
@@ -396,7 +387,7 @@ func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *s
 }
 
 func (s *Server) createRole(w http.ResponseWriter, r *http.Request, sess *store.Session, app, back string) {
-	name := strings.TrimSpace(r.PostFormValue("name"))
+	name := slug(r.PostFormValue("name")) // "Report reader" becomes report-reader
 	err := store.ErrInvalid
 	if config.NameRE.MatchString(name) && (app == "" || s.cfg().App(app) != nil) {
 		err = s.st.CreateRole(app, name, clip(r.PostFormValue("description")))
@@ -432,17 +423,20 @@ func (s *Server) role(id int64) (store.Role, error) {
 
 func (s *Server) adminRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	role, err := s.role(pathID(r))
-	s.rolePage(w, r, sess, role, err, fmt.Sprintf("/admin/roles/%d", role.ID))
+	s.rolePage(w, r, sess, role, err, fmt.Sprintf("/admin/roles/%d", role.ID), "")
 }
 
-func (s *Server) rolePage(w http.ResponseWriter, r *http.Request, sess *store.Session, role store.Role, err error, base string) {
+func (s *Server) rolePage(w http.ResponseWriter, r *http.Request, sess *store.Session, role store.Role, err error, base, app string) {
 	if err != nil {
 		s.problem(w, r, sess, err)
 		return
 	}
 	holders, err := s.st.RoleHolders(role.ID)
-	s.adminPage(w, r, sess, "admin_role", "Role "+roleLabel(role), "roles",
-		map[string]any{"Role": role, "Holders": holders, "Base": base}, err)
+	if app != "" { // who has the role elsewhere is not this app's business
+		holders = slices.DeleteFunc(holders, func(h store.Holder) bool { return h.App != app })
+	}
+	s.adminPage(w, r, sess, "admin_role", "Role "+label(role.Name), "roles",
+		map[string]any{"Role": role, "Holders": holders, "Base": base, "InApp": app}, err)
 }
 
 func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *store.Session) {
