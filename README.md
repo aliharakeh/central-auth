@@ -1,25 +1,71 @@
 # central-auth
 
-One username/password login for several web apps behind NGINX, with an admin
-dashboard. One Go program, one SQLite file, no external identity provider.
+**One login for all your web apps. One file to run.**
 
-Everything is in one binary, `central-auth`:
+You built a handful of useful apps. Now each needs a login, users, passwords and permissions.
+central-auth does that part once, for all of them. Put it next to NGINX, add an app in the dashboard,
+and only the people you choose can open it. **Your apps need no login code at all.**
 
-- `central-auth serve` runs the service: login pages, dashboard and NGINX's session check.
-- The other commands create the first admin, put the apps into NGINX, make backups and check the setup. Run it without arguments for the list.
+![The dashboard: users, apps, logins of the last 14 days and what needs attention](docs/images/overview.png)
 
-NGINX is still needed in front of it to protect the apps.
+## Why you'll want it
 
-## Guides
+- **Stop writing login pages.** An app just reads who is signed in from a request header. It can be your own or a ready-made one, on the same server, in Docker or on another machine.
+- **One password for people to remember.** They sign in once and see every app they may use.
+- **Add an app in a minute.** Give it a name and a local address, such as `localhost:8765`, and it is live behind the login. No NGINX files to edit.
+- **Take access away at once.** Roles are checked on every request, so a change counts from the next click.
+- **Yours, and small.** One Go program and one SQLite file. No external identity provider, no separate database server, no monthly bill per user.
+- **No domain? No problem.** It also works with only an IP address: `https://203.0.113.10/app1`, `/app2` and so on.
 
-| I want to | Read |
+## What's inside
+
+| | |
 |---|---|
-| Try it on my computer | [Below](#try-it-on-your-computer) |
-| Set up the service on a server | [Setup guide](docs/install.md) |
-| Put an app behind the login | [App guide](.claude/skills/central-auth-connect-app/SKILL.md) |
-| Back up, upgrade or fix a server | [Operations guide](.claude/skills/central-auth-operate/SKILL.md) |
-| Know how it is protected | [Security design and limits](docs/security.md) |
-| Work on this code | [AGENTS.md](AGENTS.md) and [Develop](#develop) |
+| 📊 **A clear dashboard** | Logins, how much each app is used, and what needs your attention |
+| 🗺️ **Everyone's access on one page** | People down, apps across. Click a cell to change it |
+| 🎭 **Simple roles** | Four built-in ones that fit every app, plus your own per app |
+| 🤝 **Share the work** | App admins look after the people in their own app, and nothing else |
+| 🚦 **Rules per path** | Open `/reports` to everyone in the app and keep `/settings` for its admins |
+| 📜 **Sessions and audit log** | See who is signed in, end a session, and look up who changed what |
+| 🧰 **Easy to run** | Built-in backup, a `doctor` command that checks the setup, and guides for every step |
+| 🤖 **Ready for AI agents** | Comes with skills, so Claude Code can set up the server or connect an app for you |
+
+![The access page: every person against every app, with their roles](docs/images/access.png)
+
+## Security you don't have to build
+
+- Passwords are hashed with **Argon2id**, and guessing is slowed down per account and address.
+- Apps **never see passwords or login cookies**, and a browser cannot forge the user name that an app receives.
+- The dashboard has **no JavaScript** and a strict Content-Security-Policy, and asks for the password again before changes after 10 minutes.
+- **If anything fails, the door stays closed.** Every error denies access.
+
+It has limits too, such as no second factor yet. The [security design](docs/security.md) lists them openly.
+
+## Roles
+
+Four roles are built in. They are always there, and nobody can change or delete them:
+
+| Role | Where | Allows |
+|---|---|---|
+| **Super admin** | the whole service | Everything in the dashboard, and admin in every app, also ones added later |
+| **Guest** | the whole service | Signs in and sees their apps. Opens none until added to one |
+| **App admin** | one app | Admin in that app. Adds guests to it, removes them, and manages its extra roles |
+| **App guest** | one app | Opens that app as a guest |
+
+A new account is a guest. Added to an app, a guest becomes its app guest, unless a super admin
+chooses app admin. Need more? Give an app **extra roles** of its own, such as `report-reader`. The app decides what they allow.
+
+## Try it in a minute
+
+No NGINX or certificate is needed for the login pages and dashboard:
+
+```text
+go run ./cmd/central-auth -config deploy/config.dev.json admin create yourname
+go run ./cmd/central-auth -config deploy/config.dev.json serve
+```
+
+Open <http://auth.localhost:9000> in Chrome, Edge or Firefox. Opening the
+protected apps needs NGINX, so those links do not work in this mode.
 
 ## Set it up on a server
 
@@ -39,8 +85,8 @@ repository and ask it to "set up central-auth on my server".
 
 ## Use it in your apps
 
-The app can run on the same server, in Docker or on another machine, and can be
-your own or a ready-made one. An app needs no login code. It listens on `127.0.0.1`, and reads the user and roles
+An app can run on the same server, in Docker or on another machine, and can be
+your own or a ready-made one. It listens on `127.0.0.1`, and reads the user and roles
 from request headers. The [app guide](.claude/skills/central-auth-connect-app/SKILL.md)
 has code for Python and Node, a helper for testing on your computer, and the server steps.
 
@@ -53,54 +99,6 @@ cp -r .claude/skills/central-auth-connect-app ../your-app/.claude/skills/
 
 Then ask Claude Code there to "put this app behind central-auth". For other
 agents, mention the file in the app's `AGENTS.md`.
-
-## Build
-
-This needs [Go](https://go.dev/dl/) 1.21 or newer, which downloads the exact
-version it needs.
-
-```sh
-./build.sh                # Linux and Windows, 64-bit Intel/AMD, into bin/
-./build.sh linux/arm64    # or name the targets you want
-```
-
-Each file runs on its own, with nothing to install next to it. On Windows, run
-the script in Git Bash.
-
-## Try it on your computer
-
-No NGINX or certificate is needed for the login pages and dashboard:
-
-```text
-go run ./cmd/central-auth -config deploy/config.dev.json admin create yourname
-go run ./cmd/central-auth -config deploy/config.dev.json serve
-```
-
-Open <http://auth.localhost:9000> in Chrome, Edge or Firefox. Opening the
-protected apps needs NGINX, so those links do not work in this mode.
-
-## Roles
-
-Four roles are built in. They are always there, and nobody can change or delete them:
-
-| Role | Where | Allows |
-|---|---|---|
-| Super admin, `super-admin` | this service | Everything in the dashboard: users, passwords, apps, sessions and roles. Is app admin in every app, also ones added later |
-| Guest, `guest` | this service | Signs in and sees their apps. Opens none until added to one |
-| App admin, `app-admin` | one app | Admin in that app. Adds existing users to it as app guests, removes them, and manages the extra roles of the app |
-| App guest, `app-guest` | one app | Opens that app as a guest |
-
-Every account is either a super admin or a guest. Adding a guest to an app makes them its app guest,
-unless a super admin chooses app admin. What app guests and app admins see in an app is up to the app.
-
-Each app can also have **extra roles** of its own, such as `report-reader`, for what only that app
-knows. Super admins and the app's admins create them on the app's page, tab "Roles", and give
-them on top of app guest or app admin. The app decides what they allow.
-
-Only super admins create accounts and appoint super admins and app admins. A new account is a
-guest, and can be added to apps while it is created or later on the user's page. "Access" shows everyone
-against every app and opens any combination, and an app's page adds several people at once.
-App admins find "People and roles" next to their app on the start page.
 
 Apps receive these headers and can trust them, because NGINX overwrites
 anything the browser sends under the same names:
@@ -117,6 +115,30 @@ It is the one to read, and super admins arrive with `app-admin`. `X-Auth-General
 role in this service, `super-admin` or `guest`.
 
 Link to `/.auth/logout` on the address of the app to offer sign-out.
+
+## Guides
+
+| I want to | Read |
+|---|---|
+| Try it on my computer | [Below](#try-it-in-a-minute) |
+| Set up the service on a server | [Setup guide](docs/install.md) |
+| Put an app behind the login | [App guide](.claude/skills/central-auth-connect-app/SKILL.md) |
+| Back up, upgrade or fix a server | [Operations guide](.claude/skills/central-auth-operate/SKILL.md) |
+| Know how it is protected | [Security design and limits](docs/security.md) |
+| Work on this code | [AGENTS.md](AGENTS.md) and [Develop](#develop) |
+
+## Build
+
+This needs [Go](https://go.dev/dl/) 1.21 or newer, which downloads the exact
+version it needs.
+
+```sh
+./build.sh                # Linux and Windows, 64-bit Intel/AMD, into bin/
+./build.sh linux/arm64    # or name the targets you want
+```
+
+Each file runs on its own, with nothing to install next to it. On Windows, run
+the script in Git Bash.
 
 ## Develop
 
