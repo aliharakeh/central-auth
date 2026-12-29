@@ -81,23 +81,26 @@ protected apps needs NGINX, so those links do not work in this mode.
 
 ## Roles
 
-There are four roles, and no others:
+Four roles are built in. They are always there, and nobody can change or delete them:
 
-| Role | Counts in | Allows |
+| Role | Where | Allows |
 |---|---|---|
-| Super admin, `super-admin` | every app | Admin in every app. Manages users, passwords, apps, sessions and everyone's roles |
-| Guest, `guest` | every app, also ones added later | Opens the app as a guest |
-| App admin, `app-admin` | one app | Admin in that app. Lets existing users into it as app guests and removes them |
+| Super admin, `super-admin` | this service | Everything in the dashboard: users, passwords, apps, sessions and roles. Is app admin in every app, also ones added later |
+| Guest, `guest` | this service | Signs in and sees their apps. Opens none until added to one |
+| App admin, `app-admin` | one app | Admin in that app. Adds existing users to it as app guests, removes them, and manages the extra roles of the app |
 | App guest, `app-guest` | one app | Opens that app as a guest |
 
-A person has at most one role for every app, and at most one in each single app. The
-one that allows more counts, so a guest can be the app admin of one app. Without a role
-that counts in an app, nobody can open it. What guests and admins see there is up to the app.
+Every account is either a super admin or a guest. Adding a guest to an app makes them its app guest,
+unless a super admin chooses app admin. What app guests and app admins see in an app is up to the app.
 
-Only super admins create accounts and appoint super admins, guests and app admins. They set the role
-for every app and the roles in single apps on the user's page. "Access" shows everyone
+Each app can also have **extra roles** of its own, such as `report-reader`, for what only that app
+knows. Super admins and the app's admins create them on the app's page, tab "Roles", and give
+them on top of app guest or app admin. The app decides what they allow.
+
+Only super admins create accounts and appoint super admins and app admins. A new account is a
+guest, and can be added to apps while it is created or later on the user's page. "Access" shows everyone
 against every app and opens any combination, and an app's page adds several people at once.
-App admins find "People" next to their app on the start page.
+App admins find "People and roles" next to their app on the start page.
 
 Apps receive these headers and can trust them, because NGINX overwrites
 anything the browser sends under the same names:
@@ -105,12 +108,13 @@ anything the browser sends under the same names:
 ```text
 X-Auth-User: lina
 X-Auth-App: public
-X-Auth-App-Roles: guest,app-admin
+X-Auth-App-Roles: app-guest,report-reader
 X-Auth-General-Roles: guest
 ```
 
-`X-Auth-App-Roles` has every role that counts in this app, one or two, so it is the one
-to read. `X-Auth-General-Roles` repeats the one for every app, if there is one.
+`X-Auth-App-Roles` has the roles in this app: `app-admin` or `app-guest`, then the extra ones.
+It is the one to read, and super admins arrive with `app-admin`. `X-Auth-General-Roles` has the
+role in this service, `super-admin` or `guest`.
 
 Link to `/.auth/logout` on the address of the app to offer sign-out.
 

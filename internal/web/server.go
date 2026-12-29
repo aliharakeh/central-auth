@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,9 +65,10 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 	funcs := template.FuncMap{
 		"time":        func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
 		"join":        func(v []string) string { return strings.Join(v, ", ") },
-		"label":       roleLabel,
+		"label":       label,
 		"hint":        roleHint,
-		"globalRoles": func() []string { return []string{"", store.Guest, store.SuperAdmin} },
+		"has":         func(names []string, name string) bool { return slices.Contains(names, name) },
+		"globalRoles": func() []string { return []string{store.Guest, store.SuperAdmin} },
 		"appRoles":    func() []string { return []string{store.AppGuest, store.AppAdmin} },
 		"ago":         func(t int64) string { return ago(st.Now().Unix(), t) },
 		"plural":      plural,

@@ -5,8 +5,8 @@
 {{template "app-tabs" (dict "App" $d.App "Tab" "people" "Admin" .Admin)}}
 <section class="card"><form method="get" action="{{$b}}" role="search" class="flex flex-wrap items-center gap-3 border-b border-line p-4">
 <input class="input min-w-40 flex-1" name="q" type="search" value="{{$d.Query}}" placeholder="Find among {{plural $d.Total "person" "people"}}" aria-label="Find by username" autocomplete="off" enterkeyhint="search">
-<select class="input flex-1 sm:max-w-56" name="role" aria-label="Role"><option value="">Every role</option>{{range $d.Roles}}<option value="{{.}}"{{if eq . $d.Role}} selected{{end}}>{{label .}}</option>{{end}}</select><button class="button quiet">Search</button></form>
-{{if $d.People}}<div class="relative overflow-x-auto" role="region" aria-label="People" tabindex="0"><table class="rows"><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead>
+<select class="input flex-1 sm:max-w-56" name="role" aria-label="Role"><option value="">Every role</option>{{range $d.Roles}}{{if ne . "guest"}}<option value="{{.}}"{{if eq . $d.Role}} selected{{end}}>{{label .}}</option>{{end}}{{end}}{{range $d.Extras}}<option value="{{.Name}}"{{if eq .Name $d.Role}} selected{{end}}>{{label .Name}}</option>{{end}}</select><button class="button quiet">Search</button></form>
+{{if $d.People}}<div class="relative overflow-x-auto" role="region" aria-label="People" tabindex="0"><table class="rows"><thead><tr><th scope="col">Person</th><th scope="col">Roles</th><th scope="col"><span class="sr-only">Change</span></th></tr></thead>
 <tbody>{{range $d.People}}<tr><th scope="row"><a class="flex items-center gap-3 hover:text-accent-ink" href="{{$b}}/{{.ID}}"><span class="avatar" aria-hidden="true">{{initial .Username}}</span><span class="wrap-anywhere">{{.Username}}</span>{{if .Disabled}}<span class="badge bad">Disabled</span>{{end}}</a></th>
 <td><span class="flex flex-wrap gap-1.5">{{template "roles-of" .Cell}}</span></td><td class="w-0"><a class="link" href="{{$b}}/{{.ID}}" aria-label="Change {{.Username}}">Change</a></td></tr>{{end}}</tbody></table></div>{{template "pages" $d.Pages}}
 {{else}}<p class="p-6 text-sm text-muted">Nobody matches.</p>{{end}}</section>
@@ -19,6 +19,6 @@
 <p class="hint">Not there yet? <a class="link" href="/admin/users/new">Create an account</a></p></fieldset>
 {{else}}<div><label class="label" for="username">Usernames</label><input class="input" id="username" name="username" value="{{$d.Typed}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="username-hint" required autofocus>
 <p class="hint" id="username-hint">Exact names of existing accounts, separated by commas or spaces. Super admins create accounts.</p></div>{{end}}
-{{if $d.Admin}}<fieldset><legend class="label">Role in {{$d.App.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" "role" "Roles" appRoles "Value" $d.Role)}}</div></fieldset>
-{{else}}<p class="hint">They get the role app guest. Only a super admin appoints app admins.</p>{{end}}</div>
+{{if $d.Admin}}<fieldset><legend class="label">Role in {{$d.App.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" "role" "Roles" appRoles "Value" $d.Grant.Role)}}</div>{{template "extra-choice" (dict "Name" "extra" "Extras" $d.Extras "Have" $d.Grant.Extra)}}</fieldset>
+{{else}}<p class="hint">They get the role app guest. Only a super admin appoints app admins.</p>{{template "extra-choice" (dict "Name" "extra" "Extras" $d.Extras "Have" $d.Grant.Extra)}}{{end}}</div>
 <div class="flex justify-end gap-2 px-6 py-4"><a class="button quiet" href="{{.Back}}">Cancel</a><button class="button">Give access</button></div></form>{{end}}

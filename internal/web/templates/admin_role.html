@@ -1,0 +1,10 @@
+{{define "crumb"}}{{template "up" (dict "Href" .Data.Back "Text" (printf "Roles in %s" .Data.App.Name))}}{{end}}
+{{define "lead"}}<p class="mt-1 text-sm text-muted">Only in {{.Data.App.Name}}, which receives it as <code>{{.Data.Role.Name}}</code>.</p>{{end}}
+{{define "body"}}{{$r := .Data.Role}}{{$base := printf "%s/%s" .Data.Back $r.Name}}
+<div class="max-w-3xl space-y-6"><section class="card p-5"><form method="post" action="{{$base}}/describe">
+<label class="label" for="description">What can they do?</label><input class="input" id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off" aria-describedby="does-hint">
+<p class="hint mb-4" id="does-hint">Shown wherever this role is given. It explains the role but does not change what the app allows.</p>
+<button class="button">Save hint</button></form></section>
+<section class="card p-5"><h2 class="card-title">Delete this role</h2><p class="hint mb-4">{{plural $r.Holders "person has" "people have"}} it. They lose it immediately, but can still open the app. Parts of the app that need this role are then open to admins only.</p>
+<form method="post" action="{{$base}}/delete"><button class="button danger">Delete role {{label $r.Name}}</button></form></section></div>
+{{end}}

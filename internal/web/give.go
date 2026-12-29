@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -45,7 +46,7 @@ func chooseApp(all []userApp, form url.Values) appChoice {
 		if name == find && exact < 0 {
 			exact = len(c.Apps)
 		}
-		a.InApp = cmp.Or(form.Get(roleField(a.App.Key)), store.AppGuest)
+		a.choose(form)
 		c.Apps = append(c.Apps, a)
 	}
 	if exact >= 0 { // first, so that the limit below keeps it
@@ -59,6 +60,12 @@ func chooseApp(all []userApp, form url.Values) appChoice {
 		c.Apps = c.Apps[:pageSize]
 	}
 	return c
+}
+
+// choose shows what the form says instead of what is stored.
+func (a *userApp) choose(form url.Values) {
+	g := formGrant(form, "."+a.App.Key, store.AppGuest)
+	a.InApp, a.Extra = g.Role, g.Extra
 }
 
 func (s *Server) addAppPage(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
@@ -83,25 +90,33 @@ func (s *Server) addApp(w http.ResponseWriter, r *http.Request, sess *store.Sess
 		s.addAppDialog(w, r, sess, http.StatusUnprocessableEntity, u, "Choose an app.")
 		return
 	}
-	role := cmp.Or(r.PostFormValue(roleField(app.Key)), store.AppGuest)
-	if err := s.give(r, sess, u, app.Key, role); err != nil {
+	if err := s.give(r, sess, u, app.Key, formGrant(r.PostForm, "."+app.Key, store.AppGuest)); err != nil {
 		s.problem(w, r, sess, err)
 		return
 	}
 	redirect(w, r, fmt.Sprintf("/admin/users/%d?ok=saved", u.ID))
 }
 
-// give adds a role in one app. An app admin stays one: only the page of the
-// person takes that away. The caller checks who may give the role.
-func (s *Server) give(r *http.Request, sess *store.Session, u *store.User, app, role string) error {
+// give adds to what a user has in one app. An app admin stays one: only the page
+// of the person takes that away. The caller checks who may give the role.
+func (s *Server) give(r *http.Request, sess *store.Session, u *store.User, app string, g store.Grant) error {
 	old, err := s.st.Access(u.ID, app)
-	if err != nil || old.InApp == store.AppAdmin {
+	if err != nil {
 		return err
 	}
-	if err := s.st.SetAppRoles(u.ID, map[string]string{app: role}); err != nil {
+	if old.InApp == store.AppAdmin {
+		if !sess.User.SuperAdmin() {
+			return nil
+		}
+		g.Role = store.AppAdmin
+	}
+	g.Extra = slices.Concat(old.Extra, g.Extra)
+	slices.Sort(g.Extra)
+	g.Extra = slices.Compact(g.Extra)
+	if err := s.st.SetAppRoles(u.ID, map[string]store.Grant{app: g}); err != nil {
 		return err
 	}
-	s.audit(r, sess.User.Username, "roles_changed", u.Username, app+" now: "+role)
+	s.audit(r, sess.User.Username, "roles_changed", u.Username, app+" now: "+g.String())
 	return nil
 }
 
@@ -124,7 +139,7 @@ func (s *Server) adminNewUser(w http.ResponseWriter, r *http.Request, sess *stor
 			form.Add("app", pick)
 		}
 	}
-	username, role := form.Get("username"), form.Get("role")
+	username, role := form.Get("username"), cmp.Or(form.Get("role"), store.Guest)
 	keep := []field{{"username", username}, {"role", role}}
 	var chosen []userApp
 	for i := range all {
@@ -132,9 +147,12 @@ func (s *Server) adminNewUser(w http.ResponseWriter, r *http.Request, sess *stor
 		if !slices.Contains(form["app"], a.App.Key) || form.Get("drop") == a.App.Key {
 			continue
 		}
-		a.InApp = cmp.Or(form.Get(roleField(a.App.Key)), store.AppGuest)
+		a.choose(form)
 		chosen = append(chosen, *a)
-		keep = append(keep, field{"app", a.App.Key}, field{roleField(a.App.Key), a.InApp})
+		keep = append(keep, field{"app", a.App.Key}, field{"role." + a.App.Key, a.InApp})
+		for _, name := range a.Extra {
+			keep = append(keep, field{"extra." + a.App.Key, name})
+		}
 	}
 	address := url.Values{}
 	for _, f := range keep {
@@ -170,16 +188,16 @@ const maxNames = 200
 
 func (s *Server) addPeopleDialog(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, app config.App, msg string) {
 	r.ParseForm() // for a GET. A part that cannot be read is not shown
-	var err error
+	extras, err := s.st.ExtraRoles(app.Key)
 	find, ticked := store.NormalizeUsername(r.Form.Get("find")), r.Form["username"]
 	var on, off []personChoice
 	var names []string
 	if sess.User.SuperAdmin() { // app admins must not see who else has an account
 		d, e := s.directory()
-		err = e
+		err = errors.Join(err, e)
 		var open []store.User
 		for _, u := range d.users {
-			if !u.Disabled && !u.SuperAdmin() && d.roles[u.ID][app.Key] == "" {
+			if !u.Disabled && !u.SuperAdmin() && d.grants[u.ID][app.Key].Role == "" {
 				open = append(open, u)
 			}
 		}
@@ -207,7 +225,7 @@ func (s *Server) addPeopleDialog(w http.ResponseWriter, r *http.Request, sess *s
 		return
 	}
 	s.peoplePage(w, r, sess, status, app, &modal{Title: "Add people to " + app.Name, Back: peopleURL(app), Error: msg,
-		Data: map[string]any{"App": app, "Role": cmp.Or(r.Form.Get("role"), store.AppGuest),
+		Data: map[string]any{"App": app, "Grant": formGrant(r.Form, "", store.AppGuest), "Extras": extras,
 			"Find": find, "Names": names, "People": append(on, off...), "Found": len(off), "More": more,
 			"Typed": strings.Join(ticked, " "), "Admin": sess.User.SuperAdmin()}})
 }

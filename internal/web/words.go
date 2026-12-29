@@ -41,27 +41,19 @@ func eventTone(name string) string {
 	return ""
 }
 
-// roleHint says what a role allows. "" is no role for every app.
+// roleHint says what a role allows. It is empty for others.
 func roleHint(role string) string {
 	switch role {
 	case store.SuperAdmin:
-		return "Admin in every app. Also manages users, apps, sessions and everyone's roles."
+		return "Manages this service: users, apps, sessions and roles. Is app admin in every app, also ones added later."
 	case store.Guest:
-		return "Opens every app as a guest, also apps added later."
+		return "Signs in here and sees their apps. Opens only the apps they are added to."
 	case store.AppAdmin:
-		return "Admin in this app. Also lets guests into it."
+		return "Admin in the app. Also adds guests to it."
 	case store.AppGuest:
-		return "Opens this app as a guest."
+		return "Opens the app as a guest."
 	}
-	return "Opens only the apps where they have a role."
-}
-
-// roleLabel is how people read a role: "app-admin" is "App admin".
-func roleLabel(role string) string {
-	if role == "" {
-		return "Chosen apps only"
-	}
-	return label(role)
+	return ""
 }
 
 // ago is a time in the words people use. The exact one belongs next to it.

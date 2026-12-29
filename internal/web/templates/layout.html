@@ -68,16 +68,17 @@
 {{define "up"}}<p class="mb-2 text-sm"><a class="link" href="{{.Href}}">← {{.Text}}</a></p>{{end}}
 {{define "pages"}}{{if or .Prev .Next}}<nav aria-label="Pages" class="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-sm text-muted">
 <span>{{.From}} to {{.To}} of {{.Total}}</span><span class="flex gap-2">{{with .Prev}}<a class="button quiet small" href="{{.}}">Previous</a>{{end}}{{with .Next}}<a class="button quiet small" href="{{.}}">Next</a>{{end}}</span></nav>{{end}}{{end}}
-{{define "roles-of"}}{{with .Main}}<span class="badge{{if or (eq . "super-admin") (eq . "app-admin")}} info{{end}}">{{label .}}</span>{{end}}{{end}}
-{{define "option"}}<label class="option"><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span class="min-w-0"><span class="font-medium">{{.Label}}</span><span class="block text-muted">{{.Hint}}</span></span></label>{{end}}
+{{define "roles-of"}}{{with .Main}}<span class="badge{{if or (eq . "super-admin") (eq . "app-admin")}} info{{end}}">{{label .}}</span>{{end}}{{range $i, $r := .Extra}}{{if lt $i 2}}<span class="badge">{{label $r}}</span>{{end}}{{end}}{{if gt (len .Extra) 2}}<span class="badge">+{{len (slice .Extra 2)}}</span>{{end}}{{end}}
+{{define "option"}}<label class="option"><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span class="min-w-0"><span class="font-medium">{{.Label}}</span><span class="block text-muted">{{or .Hint "No hint yet."}}</span></span></label>{{end}}
 {{define "role-choice"}}{{$c := .}}{{range .Roles}}<label class="option"><input type="radio" name="{{$c.Name}}" value="{{.}}"{{if eq . $c.Value}} checked{{end}}><span class="min-w-0"><span class="font-medium">{{label .}}</span><span class="block text-muted">{{hint .}}</span></span></label>{{end}}{{end}}
+{{define "extra-choice"}}{{$c := .}}{{with .Extras}}<p class="label mt-4">Extra roles, optional</p><div class="grid gap-2 sm:grid-cols-2">{{range .}}{{template "option" (dict "Name" $c.Name "Value" .Name "Checked" (has $c.Have .Name) "Label" (label .Name) "Hint" .Description)}}{{end}}</div>{{end}}{{end}}
 {{define "picker"}}<div class="divide-y divide-line">{{$many := gt (len .Apps) 2}}{{range $a := .Apps}}{{$key := $a.App.Key}}<details class="group"{{if not $many}} open{{end}}>
 <summary class="flex items-center gap-3 px-5 py-3.5 hover:bg-sunken/60"><span class="avatar app" aria-hidden="true">{{initial $a.App.Name}}</span>
 <span class="min-w-0 flex-1"><span class="block truncate text-sm font-medium">{{$a.App.Name}}</span>{{if $a.Last}}<span class="block text-xs text-muted">Last opened: {{template "ago" $a.Last}}</span>{{end}}</span>
-<span class="flex flex-wrap justify-end gap-1.5"><span class="badge{{if eq $a.InApp "app-admin"}} info{{end}}">{{label $a.InApp}}</span></span>
+<span class="flex flex-wrap justify-end gap-1.5"><span class="badge{{if eq $a.InApp "app-admin"}} info{{end}}">{{label $a.InApp}}</span>{{range $a.Extra}}<span class="badge">{{label .}}</span>{{end}}</span>
 <span class="text-muted transition-transform group-open:rotate-180">{{template "icon" "down"}}</span></summary>
 <fieldset class="px-5 pb-5 pt-1"><legend class="sr-only">Role in {{$a.App.Name}}</legend><input type="hidden" name="app" value="{{$key}}">
-<div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" (printf "role.%s" $key) "Roles" appRoles "Value" $a.InApp)}}</div>
+<div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" (printf "role.%s" $key) "Roles" appRoles "Value" $a.InApp)}}</div>{{template "extra-choice" (dict "Name" (printf "extra.%s" $key) "Extras" $a.Extras "Have" $a.Extra)}}
 <button class="button danger small mt-3" name="drop" value="{{$key}}"{{if $.Create}} formmethod="get" formaction="/admin/users/new" formnovalidate{{end}}>Remove {{$a.App.Name}}</button></fieldset></details>{{end}}</div>{{end}}
 {{define "find"}}<div class="flex gap-2 px-6 pb-4"><input class="input" name="find" type="search" list="names" value="{{.Find}}" placeholder="{{.Text}}" aria-label="{{.Text}}" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" autofocus>
 <datalist id="names">{{range .Names}}<option value="{{.}}"></option>{{end}}</datalist><button class="button quiet" formmethod="get"{{with .Action}} formaction="{{.}}"{{end}} name="add" value="1">Search</button></div>{{end}}
@@ -85,12 +86,13 @@
 {{range $c.Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 {{template "find" (dict "Find" $c.Find "Names" $c.Names "Text" "Find an app")}}
 <div class="min-h-0 overflow-y-auto border-y border-line px-6 py-4">{{if $c.Apps}}<div class="space-y-2" role="group" aria-label="Apps">{{range $a := $c.Apps}}{{$key := $a.App.Key}}<div class="choice"><label class="flex items-center gap-3 p-3"><input class="size-4 shrink-0" type="radio" name="pick" value="{{$key}}"{{if eq $key $c.Pick}} checked{{end}}><span class="avatar app" aria-hidden="true">{{initial $a.App.Name}}</span><span class="min-w-0 truncate text-sm font-medium">{{$a.App.Name}}</span></label>
-<fieldset class="choice-roles"><legend class="label">Role in {{$a.App.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" (printf "role.%s" $key) "Roles" appRoles "Value" $a.InApp)}}</div></fieldset></div>{{end}}</div>
+<fieldset class="choice-roles"><legend class="label">Role in {{$a.App.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" (printf "role.%s" $key) "Roles" appRoles "Value" $a.InApp)}}</div>{{template "extra-choice" (dict "Name" (printf "extra.%s" $key) "Extras" $a.Extras "Have" $a.Extra)}}</fieldset></div>{{end}}</div>
 {{if $c.More}}<p class="hint">More apps match. Search to find them.</p>{{end}}
 {{else}}<p class="text-sm text-muted">{{if $c.Names}}No app matches. Those already added are not listed.{{else}}Every app is added already.{{end}}</p>{{end}}</div>
 <div class="flex justify-end gap-2 px-6 py-4"><a class="button quiet" href="{{.Back}}">Cancel</a><button class="button"{{if $c.Create}} name="done" value="1"{{end}}{{if not $c.Apps}} disabled{{end}}>Add app</button></div></form>{{end}}
 {{define "app-tabs"}}{{$b := printf "/admin/apps/%s" .App.Key}}<nav aria-label="{{.App.Name}}" class="mb-6 flex gap-6 overflow-x-auto border-b border-line">
 <a class="tab" href="{{$b}}/people"{{if eq .Tab "people"}} aria-current="page"{{end}}>People</a>
+<a class="tab" href="{{$b}}/roles"{{if eq .Tab "roles"}} aria-current="page"{{end}}>Roles</a>
 {{if and .Admin .App.Managed}}<a class="tab" href="{{$b}}"{{if eq .Tab "settings"}} aria-current="page"{{end}}>Settings</a>{{end}}</nav>{{end}}
 {{define "app-lead"}}<p class="mt-1 text-sm"><a class="link inline-flex items-center gap-1 wrap-anywhere" href="{{url .}}/">{{url .}}</a></p>{{end}}
 {{define "spark"}}<svg class="h-6 w-24" viewBox="0 0 96 24" role="img" aria-label="People a day, oldest first: {{range .Usage.Daily}}{{.}} {{end}}"><title>People a day, oldest first: {{range .Usage.Daily}}{{.}} {{end}}</title>{{range .Spark}}<rect x="{{.X}}" y="{{.Y}}" width="5" height="{{.H}}" rx="1" class="{{if gt .H 1}}fill-accent{{else}}fill-line{{end}}"/>{{end}}</svg>{{end}}

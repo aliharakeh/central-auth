@@ -3,8 +3,8 @@
 <section class="card p-5"><label class="label" for="username">Username</label>
 <input class="input max-w-md" id="username" name="username" value="{{.Data.Username}}" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required{{if not .Modal}} autofocus{{end}}>
 <p class="hint" id="username-hint">2 to 64 characters: letters, digits and . _ @ + - You get a temporary password to pass on.</p></section>
-<section class="card p-5"><fieldset><legend class="label">Role in every app</legend><div class="grid gap-2 sm:grid-cols-3">{{template "role-choice" (dict "Name" "role" "Roles" globalRoles "Value" .Data.Role)}}</div></fieldset></section>
-{{if .Data.Total}}<section class="card"><div class="flex flex-wrap items-start justify-between gap-3 px-5 py-4"><div class="min-w-48 flex-1"><h2 class="card-title">Roles in single apps</h2><p class="hint">Optional. You can change this at any time.</p></div>
+<section class="card p-5"><fieldset><legend class="label">Role in this service</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" "role" "Roles" globalRoles "Value" .Data.Role)}}</div></fieldset></section>
+{{if .Data.Total}}<section class="card"><div class="flex flex-wrap items-start justify-between gap-3 px-5 py-4"><div class="min-w-48 flex-1"><h2 class="card-title">Apps</h2><p class="hint">A guest can open only the apps you add here. You can change this at any time.</p></div>
 {{if gt .Data.Total (len .Data.Apps)}}<button class="button quiet" name="add" value="1" formmethod="get" formaction="/admin/users/new" formnovalidate>{{template "icon" "plus"}}Add app</button>{{end}}</div>
 <div class="border-t border-line">{{if .Data.Apps}}{{template "picker" (dict "Apps" .Data.Apps "Create" true)}}{{else}}<p class="p-5 text-sm text-muted">No apps added yet.</p>{{end}}</div></section>{{end}}
 <button class="button">Create user</button></form>

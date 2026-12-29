@@ -9,7 +9,7 @@
 
 An app with a `path` shares the login host, so it needs no cookie and no code of
 its own: after login the browser returns to the app, and NGINX checks the login
-cookie. Every request is still checked for a role that counts in that app.
+cookie. Every request is still checked for a role in that app.
 
 Cookies hold random 256-bit tokens. Roles stay in the database and are read on
 every request, so changes apply immediately. The database stores only SHA-256
@@ -30,14 +30,13 @@ hashes of tokens.
 | Script injection | Escaped templates, no JavaScript, strict Content-Security-Policy |
 | Unattended admin browser | Dashboard changes ask for the password again after 10 minutes |
 | Hacked login service taking over the server | It has no network and no rights over NGINX. It only writes a list of apps. `central-auth apply` checks that list again as root and accepts only plain names, paths and loopback addresses |
-| App admin reaching further | Their pages check the app in the address on every request, and only make existing users app guests there, or remove app guests. They cannot create accounts, reset passwords, or appoint or dismiss admins |
+| App admin reaching further | Their pages check the app in the address on every request, and only make existing users app guests there, give them extra roles of that app, or remove them. They cannot create accounts, reset passwords, or appoint or dismiss admins |
 | Service or database failure | Every error denies access |
 
 ## Limits
 
 - A super admin can put any port of this server behind the login and open it, also one that was meant to stay private, such as a database interface. Limit the dashboard with `admin_allow_cidrs` if you can.
-- Super admins are admins in every app, so a stolen super admin session also opens the apps. Make people who only look after one app its app admin instead.
-- The role guest also opens apps that are added later. Use app guest for people who should see chosen apps only.
+- Super admins are app admins in every app, so a stolen super admin session also opens the apps. Make people who only look after one app its app admin instead.
 - An app admin can find out whether a username exists, by letting it into their app. `admin_allow_cidrs` applies to their pages too.
 - There is no second factor. A phished or reused password works until it is reset.
 - A hacked app can misuse the sessions of people while they use it.

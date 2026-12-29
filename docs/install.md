@@ -271,7 +271,7 @@ of its own. Then open the dashboard, **Apps**, **Add an app**, and enter:
 | Local address | `http://localhost:8765`, or only `8765` |
 
 That gives `https://203.0.113.10/app1`, behind the login. Then open **Users** and
-give people a role in the app. Before that, only super admins and guests of every app can open it. This works
+give people a role in the app. Before that, only super admins can open it. This works
 the same with a domain. "More settings" has a hostname of its own for the app,
 cookies, upload size and rules for parts of it.
 
@@ -335,8 +335,7 @@ sudo central-auth apply && sudo systemctl restart central-auth
 | Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
 | Add a user | Dashboard, "New user". "Add app" finds an app and gives a role in it. Then pass on the temporary password |
 | Let a user into one more app | Dashboard, the user's page, "Add app" |
-| Let someone open every app | Dashboard, the user's page, "Role in every app", "Guest" |
-| Make someone a super admin | Dashboard, the user's page, "Role in every app", "Super admin" |
+| Make someone a super admin | Dashboard, the user's page, "Role in this service", "Super admin" |
 | See or change who can open what | Dashboard, Access. Select a cell |
 | Let several people into an app | Dashboard, Apps, the app, "Add people" |
 | Let someone manage the people of one app | Dashboard, the user's page, that app, "App admin" |

@@ -49,7 +49,7 @@ func (l *live) must(err error) {
 func (l *live) guest(userID int64, apps ...string) {
 	l.t.Helper()
 	for _, app := range apps {
-		l.must(l.st.SetAppRoles(userID, map[string]string{app: store.AppGuest}))
+		l.must(l.st.SetAppRoles(userID, map[string]store.Grant{app: {Role: store.AppGuest}}))
 	}
 }
 
@@ -146,7 +146,7 @@ func start(t *testing.T, authHost string, apps func(upstream string) []config.Ap
 	l.st = st
 	hash, err := password.Hash(context.Background(), "violet tractor lemon sky")
 	must(err)
-	id, err := st.CreateUser("lina", hash, "", time.Hour)
+	id, err := st.CreateUser("lina", hash, store.Guest, time.Hour)
 	must(err)
 	must(st.SetPassword(id, hash, 0))
 	l.guest(id, "one", "two")

@@ -1,7 +1,7 @@
 {{define "body"}}
 {{if .Data}}<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{{range .Data}}<li class="card relative flex flex-col p-5 transition-colors hover:border-accent">
 <div class="flex items-center gap-3"><span class="avatar app" aria-hidden="true">{{initial .Name}}</span><h2 class="min-w-0 flex-1 truncate font-semibold"><a class="after:absolute after:inset-0 after:rounded-2xl" href="{{.URL}}">{{.Name}}</a></h2><span class="text-muted">{{template "icon" "right"}}</span></div>
-<div class="mt-4 space-y-2 text-sm"><p>{{template "roles-of" .Access}}</p><p class="text-muted">{{hint .Access.Main}}</p></div>
-{{with .Manage}}<p class="relative z-10 mt-auto w-fit pt-4 text-sm"><a class="link" href="{{.}}">People</a></p>{{end}}</li>{{end}}</ul>
-{{else}}<section class="card max-w-lg p-6"><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
+<div class="mt-4 space-y-2 text-sm"><p>{{template "roles-of" .Access}}</p><p class="text-muted">{{hint .Access.Main}}</p>{{range .Extra}}{{with .Description}}<p class="text-muted">{{.}}</p>{{end}}{{end}}</div>
+{{with .Manage}}<p class="relative z-10 mt-auto w-fit pt-4 text-sm"><a class="link" href="{{.}}">People and roles</a></p>{{end}}</li>{{end}}</ul>
+{{else}}<section class="card max-w-lg p-6"><p>No apps yet. You see them here once an admin adds you to one.</p></section>{{end}}
 {{end}}

@@ -85,20 +85,20 @@ Every request that reaches the app carries:
 |---|---|---|
 | `X-Auth-User` | `lina` | Lowercase username. Use it as the user's id |
 | `X-Auth-App` | `reports` | The app's key |
-| `X-Auth-App-Roles` | `guest,app-admin` | The one or two roles that count in this app, separated by commas |
-| `X-Auth-General-Roles` | `guest` | The one of them that counts in every app, if any. Rarely needed |
+| `X-Auth-App-Roles` | `app-guest,report-reader` | The roles in this app, separated by commas |
+| `X-Auth-General-Roles` | `guest` | `super-admin` or `guest`, the role in the login service. Rarely needed |
 
-There are four roles, and no others. An app cannot have roles of its own:
+Everyone who reaches the app has exactly one of two built-in roles in it:
 
-| Role | Counts in | In the app |
+| Role | Who | In the app |
 |---|---|---|
-| `super-admin` | every app | admin part and public part |
-| `app-admin` | this app | admin part and public part |
-| `guest` | every app | public part |
-| `app-guest` | this app | public part |
+| `app-admin` | The app's admins, and every super admin of the login service | admin part and public part |
+| `app-guest` | Everyone else who was added to this app | public part |
 
-Someone can hold two, such as `guest,app-admin`. The one that allows more counts, so
-check for admins with `super-admin` or `app-admin`, and let every one of the four into the public part.
+They are the same for every app and cannot be changed.
+For what only this app knows, it can have extra roles, such as `report-reader`. Create them
+under the same name in the dashboard. People hold them on top of `app-guest` or `app-admin`.
+Admins do not get them by themselves, so let `app-admin` pass wherever you check for one.
 
 Refuse requests without `X-Auth-User`, and check for an admin before sensitive actions.
 
@@ -117,7 +117,7 @@ def identify():
     g.roles = {n for n in request.headers.get("X-Auth-App-Roles", "").split(",") if n}
 
 def require_admin():
-    if not g.roles & {"super-admin", "app-admin"}:
+    if "app-admin" not in g.roles:
         abort(403)
 
 @app.get("/")
@@ -147,7 +147,7 @@ app.use((req, res, next) => {
 });
 
 const requireAdmin = (req, res, next) =>
-  req.roles.has("super-admin") || req.roles.has("app-admin") ? next() : res.sendStatus(403);
+  req.roles.has("app-admin") ? next() : res.sendStatus(403);
 
 app.get("/", (req, res) => res.json({ user: req.user, roles: [...req.roles].sort() }));
 app.post("/reports", requireAdmin, (req, res) => res.json({ created_by: req.user }));
@@ -197,7 +197,7 @@ Open <http://127.0.0.1:9200>. Restart it with another role, such as `app-admin`,
 It has no login, so never run it on a server. It does not pass on WebSockets.
 Do not add a "test user" switch to the app instead: if it is ever left on, anyone is let in.
 
-Test at least: no headers gives 403, `app-guest` and `guest` cannot do what is for admins, and `app-admin` and `super-admin` can.
+Test at least: no headers gives 403, `app-guest` cannot do what is for admins, and `app-admin` can.
 
 ### Ready-made apps
 
@@ -366,7 +366,7 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    | `keep_path` | Only with `path`. `true` leaves the path in the requests the app receives |
    | `upstream` | `http://`, a loopback IP and a port, with no path |
    | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
-   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, from the four in step 2. For an admin part write `app-admin`. Super admins always pass, and app admins unless only `super-admin` is named. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
+   | `rules` | Optional. Requests below the rule's `path` need one of `roles`, `app-admin`, `app-guest`, `super-admin` or extra roles of this app. For an admin part write `app-admin`. Super admins always pass, and app admins unless only `super-admin` is named. The dashboard accepts an extra role here only after it was created. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
    | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
    | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
 
@@ -401,24 +401,25 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
 
 ## 5. Give people access
 
-Only super admins and people who are guests in every app can open the new app yet. A
+Only super admins can open the new app yet. A
 super admin opens `https://AUTH_HOST/admin`, then Apps, this app, "Add people", and
 finds people and chooses their role. "Add app" on a user's page does the same from the other side. "Access" shows everyone against every app and changes one
 person in one app:
 
 - **App guest**: opens this app, without its admin part.
-- **App admin**: admin in this app. Also lets existing users into it as app guests, and removes them. They cannot create accounts, appoint other admins, or see other apps.
+- **App admin**: admin in this app. Also lets existing users into it as app guests, removes them, and manages the extra roles. They cannot create accounts, appoint other admins, or see other apps.
+- **Extra roles** of this app: create them on its page, tab "Roles". Then tick them next to app guest or app admin.
 
-An app admin does this from the start page, "People" next to the app.
+An app admin does this from the start page, "People and roles" next to the app.
 
-**Guest** and **super admin** count in every app. They are set on the user's page, "Role in every app".
+People need an account first. A super admin creates it, as a guest who opens no app until added to one.
 
 Changes count from the next request on.
 
 ## 6. Check it
 
 - In a private window, the app's address leads to the login and back to the same page.
-- A user without a role sees "No access".
+- A user who was not added sees "No access".
 - `curl -i https://reports.example.com/ -H "X-Auth-User: admin"` answers 401, not the app. Below a path: `curl -i https://203.0.113.10/reports/ -H "X-Auth-User: admin"`.
 - From another computer, `http://SERVER_IP:8770` does not answer. If the app runs on another machine, check that machine's address too.
 
@@ -427,7 +428,7 @@ Changes count from the next request on.
 | Browser warns about the certificate | The hostname is not on it. Do step 4.5 |
 | No styles or images, or links lead to "Page not found" | The app is below a path and does not use it. See "Apps below a path" |
 | 502 | The app is not running, or listens on another port. For another machine, check `systemctl status reports-tunnel` |
-| "No access" | The user has no role that counts in this app |
+| "No access" | The user was not added to this app |
 | 403 on some pages only | A path rule, the app's own role check, or a request from another hostname |
 | Users lose their settings, or forms fail with a CSRF error | The app needs `"pass_cookies": true` |
 | The app builds wrong links or refuses the hostname | Check `upstream_host`. The public address is in `X-Forwarded-Host` and `X-Forwarded-Proto` |

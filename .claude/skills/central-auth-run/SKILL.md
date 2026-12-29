@@ -83,11 +83,11 @@ IP address and apps below paths.
 | `build.sh` | Builds the release binaries into `bin/` |
 | `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
 | `internal/password` | Hashing and password rules |
-| `internal/store` | Database schema, users, the four roles and what they allow, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
+| `internal/store` | Database schema, users, fixed and extra roles, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
 | `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
 | `internal/web/overview.go`, `access.go` | Overview with its charts, and people against apps |
-| `internal/web/people.go` | The people of one app, the only pages for app admins |
+| `internal/web/people.go` | People and extra roles of one app, the only pages for app admins |
 | `internal/web/give.go` | The dialogs that give access: "Add app" to a user, "Add people" to an app |
 | `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates` | Pages, without JavaScript. `layout.html` has the shared parts |
@@ -99,7 +99,7 @@ IP address and apps below paths.
 Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 
 - Any error must deny access.
-- There are four roles, listed in `store.Roles`. Do not add free ones. Everything that decides about access goes through `store.Access`.
+- The four roles in `store.Roles` are fixed: no page may change them. Extra roles belong to one app and are held only together with app guest or app admin. Everything that decides about access goes through `store.Access`.
 - Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt. What app admins may do goes into `peopleRoutes`, which checks the app in the address. Never widen it beyond that app.

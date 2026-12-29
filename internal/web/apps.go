@@ -136,16 +136,28 @@ func (f appForm) app() (config.App, error) {
 	for line := range strings.Lines(f.Rules) {
 		if line = strings.TrimSpace(line); line != "" {
 			path, roles, _ := strings.Cut(line, " ")
-			rule := config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })}
-			for _, role := range rule.Roles {
-				if !slices.Contains(store.Roles, role) {
-					errs = append(errs, fmt.Errorf("rules: there is no role %q, only %s", role, strings.Join(store.Roles, ", ")))
-				}
-			}
-			a.Rules = append(a.Rules, rule)
+			a.Rules = append(a.Rules, config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })})
 		}
 	}
 	return a, errors.Join(errs...)
+}
+
+// checkRules refuses rules with roles that do not exist in the app.
+func (s *Server) checkRules(a config.App) (invalid, err error) {
+	extras, err := s.st.ExtraRoles(a.Key)
+	known := []string{store.AppAdmin, store.AppGuest, store.SuperAdmin}
+	for _, role := range extras {
+		known = append(known, role.Name)
+	}
+	var errs []error
+	for _, rule := range a.Rules {
+		for _, role := range rule.Roles {
+			if !slices.Contains(known, role) {
+				errs = append(errs, fmt.Errorf("rules: this app has no role %q, only %s", role, strings.Join(known, ", ")))
+			}
+		}
+	}
+	return errors.Join(errs...), err
 }
 
 func validPort(p string) bool {
@@ -230,6 +242,9 @@ func (s *Server) adminSaveApp(w http.ResponseWriter, r *http.Request, sess *stor
 	a, invalid := f.app()
 	var err error
 	if invalid == nil {
+		invalid, err = s.checkRules(a)
+	}
+	if invalid == nil && err == nil {
 		apps := s.cfg().Managed()
 		if i := slices.IndexFunc(apps, func(b config.App) bool { return old != nil && b.Key == old.Key }); i >= 0 {
 			apps[i] = a

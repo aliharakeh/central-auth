@@ -98,7 +98,7 @@ func TestMapAccess(t *testing.T) {
 	want(t, "only what was chosen", e.roles(zoe, "one")+"/"+e.roles(zoe, "two"), "app-guest/")
 	want(t, "a guest", b.post(auth+"/admin/users", "username", "gus", "role", "guest").StatusCode, 200)
 	gus, _ := e.st.UserByName("gus")
-	want(t, "in every app", e.roles(gus, "one")+"/"+e.roles(gus, "two"), "guest/guest")
+	want(t, "opens nothing by default", e.roles(gus, "one")+"/"+e.roles(gus, "two"), "/")
 	want(t, "unknown role", b.post(auth+"/admin/users", "username", "eve", "role", "editor").StatusCode, 422)
 	want(t, "unknown role in an app", b.post(auth+"/admin/users", "username", "eve", "app", "one", "role.one", "editor").StatusCode, 422)
 	if _, err := e.st.UserByName("eve"); err == nil {
@@ -151,7 +151,7 @@ func TestLongListsHavePages(t *testing.T) {
 	e := setup(t)
 	e.user("boss", true)
 	for i := range 60 {
-		if _, err := e.st.CreateUser("user"+strconv.Itoa(100+i), "x", "", time.Hour); err != nil {
+		if _, err := e.st.CreateUser("user"+strconv.Itoa(100+i), "x", store.Guest, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -215,12 +215,12 @@ func TestAddAppToNewUser(t *testing.T) {
 
 	want(t, "dialog keeps the name", strings.Contains(b.get(page+"?username=zoe&add=1").body, `type="hidden" name="username" value="zoe"`), true)
 	want(t, "no app", b.get(page+"?username=zoe&done=1").StatusCode, 422)
-	r := b.get(page + "?username=zoe&role=guest&done=1&pick=one&role.one=app-guest&role.two=app-guest")
+	r := b.get(page + "?username=zoe&role=super-admin&done=1&pick=one&role.one=app-guest&role.two=app-guest")
 	want(t, "one app", strings.Contains(r.loc, "app=one") && !strings.Contains(r.loc, "two"), true)
 	r = b.get(r.loc + "&done=1&pick=two&role.two=app-admin")
 	body := b.get(r.loc).body
 	for _, s := range []string{`name="username" value="zoe"`, `name="app" value="one"`, `name="app" value="two"`,
-		`name="role.one" value="app-guest" checked`, `name="role.two" value="app-admin" checked`, `name="role" value="guest" checked`} {
+		`name="role.one" value="app-guest" checked`, `name="role.two" value="app-admin" checked`, `name="role" value="super-admin" checked`} {
 		want(t, "form has "+s, strings.Contains(body, s), true)
 	}
 	r = b.get(r.loc + "&drop=two")
@@ -237,7 +237,7 @@ func TestAddPeopleDialog(t *testing.T) {
 	lina := e.user("lina", false)
 	e.user("omar", false)
 	for i := range 40 {
-		if _, err := e.st.CreateUser("user"+strconv.Itoa(100+i), "x", "", time.Hour); err != nil {
+		if _, err := e.st.CreateUser("user"+strconv.Itoa(100+i), "x", store.Guest, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -273,9 +273,4 @@ func TestAddPeopleDialog(t *testing.T) {
 	want(t, "is app admin", e.roles(lina, "one"), "app-admin")
 	want(t, "again by the app admin", a.post(people, "username", "lina ada").StatusCode, 303)
 	want(t, "app admins stay", e.roles(ada, "one")+"/"+e.roles(lina, "one"), "app-admin/app-admin")
-
-	// A guest of every app can still get a role here.
-	gus := e.user("gus", false)
-	e.st.SetRole(gus.ID, store.Guest)
-	want(t, "offers guests", box(b.get(add+"?find=gu").body, "gus"), true)
 }

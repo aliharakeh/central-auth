@@ -131,20 +131,26 @@ func (s *Store) Logins(days int) ([]Day, error) {
 	return out, err
 }
 
-// AppRoles returns the roles in single apps, by user and app.
-func (s *Store) AppRoles() (map[int64]map[string]string, error) {
+// Grants returns what everyone has in single apps, by user and app.
+func (s *Store) Grants() (map[int64]map[string]Grant, error) {
 	type row struct {
-		user      int64
-		app, role string
+		user             int64
+		app, role, extra string
 	}
-	rows, err := query(s, func(r *sql.Rows, v *row) error { return r.Scan(&v.user, &v.app, &v.role) },
-		`SELECT user_id,app,role FROM app_roles WHERE app<>''`)
-	out := map[int64]map[string]string{}
+	rows, err := query(s, func(r *sql.Rows, v *row) error { return r.Scan(&v.user, &v.app, &v.role, &v.extra) },
+		`SELECT a.user_id,a.app,a.role,coalesce(e.name,'') FROM app_roles a
+		LEFT JOIN extra_grants e ON e.user_id=a.user_id AND e.app=a.app ORDER BY e.name`)
+	out := map[int64]map[string]Grant{}
 	for _, v := range rows {
 		if out[v.user] == nil {
-			out[v.user] = map[string]string{}
+			out[v.user] = map[string]Grant{}
 		}
-		out[v.user][v.app] = v.role
+		g := out[v.user][v.app]
+		g.Role = v.role
+		if v.extra != "" {
+			g.Extra = append(g.Extra, v.extra)
+		}
+		out[v.user][v.app] = g
 	}
 	return out, err
 }

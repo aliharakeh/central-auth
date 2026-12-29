@@ -23,7 +23,7 @@ func open(t *testing.T) (*Store, *time.Time) {
 
 func addUser(t *testing.T, s *Store, name string, admin bool) *User {
 	t.Helper()
-	role := ""
+	role := Guest
 	if admin {
 		role = SuperAdmin
 	}
@@ -44,7 +44,7 @@ func TestLastAdminIsProtected(t *testing.T) {
 	if err := s.Disable(b.ID); err != nil {
 		t.Fatal(err)
 	}
-	for name, err := range map[string]error{"disable": s.Disable(a.ID), "delete": s.DeleteUser(a.ID), "demote": s.SetRole(a.ID, ""), "make guest": s.SetRole(a.ID, Guest)} {
+	for name, err := range map[string]error{"disable": s.Disable(a.ID), "delete": s.DeleteUser(a.ID), "demote": s.SetRole(a.ID, Guest)} {
 		if !errors.Is(err, ErrLastAdmin) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -196,24 +196,48 @@ func TestMigration(t *testing.T) {
 		CREATE TABLE role_hints(app TEXT NOT NULL, role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE, hint TEXT NOT NULL,
 			PRIMARY KEY(app, role_id)) WITHOUT ROWID;
 		CREATE TABLE app_admins(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, app TEXT NOT NULL, PRIMARY KEY(user_id, app)) WITHOUT ROWID;
-		INSERT INTO roles(id,app,name) VALUES(1,'','viewer'),(2,'','manager'),(3,'one','app-admin');
+		INSERT INTO roles(id,app,name) VALUES(1,'','viewer'),(2,'','manager'),(3,'one','app-admin'),(4,'one','auditor'),(5,'two','auditor');
 		INSERT INTO role_hints VALUES('one',1,'looks');
 		INSERT INTO app_admins VALUES(?1,'one');
-		INSERT INTO grants VALUES(?1,'one',1),(?1,'two',2),(?2,'one',1),(?2,'one',2),(?2,'one',3)`, ada.ID, lina.ID); err != nil {
+		INSERT INTO grants VALUES(?1,'one',1),(?1,'two',2),(?2,'one',1),(?2,'one',2),(?2,'one',3),(?2,'one',4)`, ada.ID, lina.ID); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // a second start changes nothing
 		if err := s.Migrate([]string{"one", "two"}); err != nil {
 			t.Fatal(err)
 		}
-		checkAccess(t, s, boss.ID, "one", SuperAdmin)
+		checkAccess(t, s, boss.ID, "one", AppAdmin)
 		checkAccess(t, s, ada.ID, "one", AppAdmin)
 		checkAccess(t, s, ada.ID, "two", AppGuest)
-		checkAccess(t, s, lina.ID, "one", AppGuest) // a role that was only named app-admin
+		checkAccess(t, s, lina.ID, "one", "app-guest,auditor") // a role that was only named app-admin does not count
 		checkAccess(t, s, lina.ID, "two", "")
 		checkAccess(t, s, none.ID, "one", "")
 		checkNoOldTables(t, s)
+		extra, err := s.ExtraRoles("") // shared roles are gone
+		if err != nil || len(extra) != 2 || extra[0].App != "one" || extra[0].Name != "auditor" || extra[1].App != "two" {
+			t.Error("extra roles:", extra, err)
+		}
 	}
+}
+
+// For a short time, guests could open every app.
+func TestMigrationOfGuests(t *testing.T) {
+	s, _ := open(t)
+	u := addUser(t, s, "user", false)
+	if _, err := s.db.Exec(`DROP TABLE app_roles;
+		CREATE TABLE app_roles(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, app TEXT NOT NULL, role TEXT NOT NULL,
+			PRIMARY KEY(user_id, app)) WITHOUT ROWID;
+		INSERT INTO app_roles VALUES(?1,'','guest'),(?1,'one','app-admin')`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, apps := range [][]string{{"one", "two"}, {"one", "two", "later"}} {
+		if err := s.Migrate(apps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkAccess(t, s, u.ID, "one", AppAdmin)
+	checkAccess(t, s, u.ID, "two", AppGuest)
+	checkAccess(t, s, u.ID, "later", "")
 }
 
 // Databases from before roles were given per app.
@@ -228,7 +252,7 @@ func TestMigrationFromSharedRoles(t *testing.T) {
 	if err := s.Migrate([]string{"one", "two"}); err != nil {
 		t.Fatal(err)
 	}
-	for app, want := range map[string]string{"one": AppGuest, "two": AppGuest, "gone": AppGuest, "later": ""} {
+	for app, want := range map[string]string{"one": AppGuest, "two": AppGuest, "gone": "app-guest,auditor", "later": ""} {
 		checkAccess(t, s, u.ID, app, want)
 	}
 	checkAccess(t, s, plain.ID, "one", "")
@@ -240,42 +264,39 @@ func TestRoles(t *testing.T) {
 	s, _ := open(t)
 	addUser(t, s, "boss", true)
 	u := addUser(t, s, "user", false)
-	set := func(app, role string) error { return s.SetAppRoles(u.ID, map[string]string{app: role}) }
+	set := func(app, role string) error { return s.SetAppRoles(u.ID, map[string]Grant{app: {Role: role}}) }
 	for _, bad := range [][2]string{{"one", Guest}, {"one", SuperAdmin}, {"one", "editor"}, {"", AppGuest}, {"", ""}} {
 		if err := set(bad[0], bad[1]); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
-	for _, bad := range []string{AppAdmin, AppGuest, "editor"} {
+	for _, bad := range []string{AppAdmin, AppGuest, "editor", ""} {
 		if err := s.SetRole(u.ID, bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s in every app: %v", bad, err)
 		}
 	}
-	if err := s.SetAppRoles(u.ID, map[string]string{"one": AppAdmin, "two": "editor"}); !errors.Is(err, ErrInvalid) {
+	if err := s.SetAppRoles(u.ID, map[string]Grant{"one": {Role: AppAdmin}, "two": {Role: "editor"}}); !errors.Is(err, ErrInvalid) {
 		t.Error(err)
 	}
 	checkAccess(t, s, u.ID, "one", "") // nothing was half saved
 
-	if err := errors.Join(set("one", AppAdmin), s.SetRole(u.ID, Guest)); err != nil {
+	if err := set("one", AppGuest); err != nil {
 		t.Fatal(err)
 	}
-	checkAccess(t, s, u.ID, "one", "guest,app-admin")
-	checkAccess(t, s, u.ID, "two", Guest)
-	if a, _ := s.Access(u.ID, "one"); a.Main() != AppAdmin || !a.Admin() {
-		t.Error("the app admin is only a guest:", a)
-	}
-	if a, _ := s.Access(u.ID, "two"); a.Admin() {
-		t.Error("admin of the wrong app")
-	}
-	if err := errors.Join(set("one", AppGuest), s.SetRole(u.ID, SuperAdmin)); err != nil {
+	checkAccess(t, s, u.ID, "one", AppGuest)
+	checkAccess(t, s, u.ID, "two", "") // a guest opens only the apps they were added to
+	if err := s.SetRole(u.ID, SuperAdmin); err != nil {
 		t.Fatal(err)
 	}
-	checkAccess(t, s, u.ID, "one", "super-admin,app-guest")
-	checkAccess(t, s, u.ID, "two", SuperAdmin)
-	if err := errors.Join(set("one", ""), s.SetRole(u.ID, "")); err != nil {
+	checkAccess(t, s, u.ID, "one", AppAdmin)
+	checkAccess(t, s, u.ID, "added later", AppAdmin)
+	if a, _ := s.Access(u.ID, "one"); a.Main() != SuperAdmin || a.InApp != AppGuest || !a.Admin() {
+		t.Error("super admin:", a)
+	}
+	if err := s.SetRole(u.ID, Guest); err != nil {
 		t.Fatal(err)
 	}
-	checkAccess(t, s, u.ID, "one", "")
+	checkAccess(t, s, u.ID, "one", AppGuest) // as before
 	checkAccess(t, s, u.ID, "two", "")
 	if _, err := s.Access(999, "one"); !errors.Is(err, ErrNotFound) {
 		t.Error("access of a missing user:", err)
@@ -283,11 +304,64 @@ func TestRoles(t *testing.T) {
 	if err := s.SetRole(999, Guest); !errors.Is(err, ErrNotFound) {
 		t.Error("role for a missing user:", err)
 	}
-	id, err := s.CreateUser("visitor", "h", Guest, time.Hour)
-	if err != nil {
+	if _, err := s.CreateUser("visitor", "h", AppAdmin, time.Hour); !errors.Is(err, ErrInvalid) {
+		t.Error("created with a role of an app:", err)
+	}
+}
+
+func TestExtraRoles(t *testing.T) {
+	s, _ := open(t)
+	u := addUser(t, s, "user", false)
+	for _, name := range Roles { // the fixed ones cannot be made, changed or deleted
+		if err := s.CreateRole("one", name, ""); !errors.Is(err, ErrExists) {
+			t.Errorf("create %s: %v", name, err)
+		}
+		if err := errors.Join(s.DescribeRole("one", name, "x"), s.DeleteRole("one", name)); !errors.Is(err, ErrNotFound) {
+			t.Errorf("change %s: %v", name, err)
+		}
+	}
+	if err := s.CreateRole("", "auditor", ""); !errors.Is(err, ErrInvalid) {
+		t.Error("role without an app:", err)
+	}
+	if err := errors.Join(s.CreateRole("one", "auditor", "Reads"), s.CreateRole("one", "writer", ""), s.CreateRole("two", "secret", "")); err != nil {
 		t.Fatal(err)
 	}
-	checkAccess(t, s, id, "one", Guest)
+	if err := s.CreateRole("one", "auditor", ""); !errors.Is(err, ErrExists) {
+		t.Error("same name twice:", err)
+	}
+	set := func(role string, extra ...string) error {
+		return s.SetAppRoles(u.ID, map[string]Grant{"one": {role, extra}})
+	}
+	if err := set(AppGuest, "writer", "auditor", "writer"); err != nil {
+		t.Fatal(err)
+	}
+	checkAccess(t, s, u.ID, "one", "app-guest,auditor,writer")
+	for _, err := range []error{set(AppGuest, "secret"), set(AppGuest, "nope"), set(AppGuest, Guest), set("", "auditor")} {
+		if !errors.Is(err, ErrInvalid) {
+			t.Error("accepted a wrong role:", err)
+		}
+	}
+	checkAccess(t, s, u.ID, "one", "app-guest,auditor,writer")
+	checkAccess(t, s, u.ID, "two", "")
+	if err := errors.Join(set(AppAdmin, "auditor"), s.DeleteRole("one", "auditor")); err != nil {
+		t.Fatal(err)
+	}
+	checkAccess(t, s, u.ID, "one", AppAdmin)
+	if err := errors.Join(set(AppGuest, "writer"), set(""), set(AppGuest)); err != nil {
+		t.Fatal(err)
+	}
+	checkAccess(t, s, u.ID, "one", AppGuest) // the extra role did not come back
+	if err := errors.Join(set(AppGuest, "writer"), s.Migrate([]string{"one"})); err != nil {
+		t.Fatal(err)
+	}
+	checkAccess(t, s, u.ID, "one", "app-guest,writer") // a restart keeps it
+	g, err := s.Grants()
+	if err != nil || g[u.ID]["one"].String() != "app-guest, writer" {
+		t.Error(g, err)
+	}
+	if err := s.DeleteUser(u.ID); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestAny(t *testing.T) {
@@ -304,8 +378,10 @@ func TestAny(t *testing.T) {
 		{Access{InApp: AppGuest}, "app-admin", false},
 		{Access{InApp: AppGuest}, "guest", false},
 		{Access{InApp: AppGuest}, "app-admin,app-guest", true},
-		{Access{Global: Guest}, "guest", true},
-		{Access{Global: Guest}, "app-admin", false},
+		{Access{InApp: AppGuest, Extra: []string{"auditor"}}, "auditor", true},
+		{Access{InApp: AppGuest, Extra: []string{"auditor"}}, "app-admin", false},
+		{Access{Global: Guest, InApp: AppGuest}, "guest", false},
+		{Access{Global: Guest}, "app-guest", false},
 	} {
 		if got := c.have.Any(strings.Split(c.want, ",")); got != c.open {
 			t.Errorf("%v on %s: %v", c.have, c.want, got)

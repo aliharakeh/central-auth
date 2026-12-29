@@ -38,11 +38,24 @@ CREATE TABLE IF NOT EXISTS users(
   temp_expires INTEGER NOT NULL DEFAULT 0,
   disabled INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS app_roles(  -- app '' is every app. Super admins are in users.auth_admin
+CREATE TABLE IF NOT EXISTS app_roles(  -- super admins are in users.auth_admin, everyone else is a guest
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   app TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(app='' AND role='guest' OR app<>'' AND role IN ('app-admin','app-guest')),
+  role TEXT NOT NULL CHECK(role IN ('app-admin','app-guest')),
   PRIMARY KEY(user_id, app)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS extra_roles(  -- what an app has beside the four fixed roles
+  app TEXT NOT NULL CHECK(app<>''),
+  name TEXT NOT NULL CHECK(name NOT IN ('','super-admin','guest','app-admin','app-guest')),
+  description TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(app, name)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS extra_grants(  -- only for people with a fixed role in the app, and gone with it
+  user_id INTEGER NOT NULL,
+  app TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY(user_id, app, name),
+  FOREIGN KEY(user_id, app) REFERENCES app_roles(user_id, app) ON DELETE CASCADE,
+  FOREIGN KEY(app, name) REFERENCES extra_roles(app, name) ON DELETE CASCADE) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS extra_grants_role ON extra_grants(app, name);
 CREATE TABLE IF NOT EXISTS sessions(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   token_hash TEXT NOT NULL UNIQUE,
@@ -181,7 +194,8 @@ func query[T any](s *Store, scan func(*sql.Rows, *T) error, q string, args ...an
 
 // Migrate brings a database of an older version up to date. Those versions had
 // roles with free names. Whoever held one could open the app, so they become its
-// guest, and app admins stay app admins. A second run changes nothing.
+// guest, and app admins stay app admins. Roles of a single app are kept as its
+// extra roles, shared ones are not. A second run changes nothing.
 func (s *Store) Migrate(apps []string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		var err error
@@ -196,6 +210,11 @@ func (s *Store) Migrate(apps []string) error {
 				_, err = tx.Exec(q, args...)
 			}
 		}
+		// For a short time, a guest without an app could open every app.
+		for _, app := range apps {
+			run(`INSERT OR IGNORE INTO app_roles(user_id,app,role) SELECT user_id,?,'app-guest' FROM app_roles WHERE app=''`, app)
+		}
+		run(`DELETE FROM app_roles WHERE app=''`)
 		// First, because the inserts below keep what is there.
 		if has("app_admins") {
 			run(`INSERT OR IGNORE INTO app_roles(user_id,app,role) SELECT user_id,app,'app-admin' FROM app_admins WHERE app<>''`)
@@ -211,6 +230,19 @@ func (s *Store) Migrate(apps []string) error {
 					SELECT DISTINCT ur.user_id,?,'app-guest' FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE r.app=''`, app)
 			}
 		}
+		if has("roles") {
+			// The oldest versions gave every app its own copy of these three.
+			run(`INSERT OR IGNORE INTO extra_roles(app,name,description) SELECT app,name,description FROM roles
+				WHERE app<>'' AND name NOT IN ('','super-admin','guest','app-admin','app-guest')
+				AND NOT (description='' AND name IN ('viewer','editor','manager'))`)
+			for _, table := range []string{"grants", "user_roles"} {
+				if has(table) {
+					run(`INSERT OR IGNORE INTO extra_grants(user_id,app,name) SELECT DISTINCT g.user_id,r.app,r.name FROM ` + table + ` g
+						JOIN roles r ON r.id=g.role_id JOIN extra_roles e ON e.app=r.app AND e.name=r.name
+						JOIN app_roles a ON a.user_id=g.user_id AND a.app=r.app`)
+				}
+			}
+		}
 		for _, table := range []string{"app_admins", "grants", "user_roles", "role_hints", "roles", "meta"} {
 			run(`DROP TABLE IF EXISTS ` + table)
 		}
@@ -224,7 +256,7 @@ type User struct {
 	ID          int64
 	Username    string
 	Hash        string
-	Role        string // SuperAdmin, Guest or "", in every app
+	Role        string // SuperAdmin or Guest
 	MustChange  bool
 	TempExpires int64
 	Disabled    bool
@@ -234,7 +266,7 @@ type User struct {
 // SuperAdmin reports whether the user manages the whole service.
 func (u User) SuperAdmin() bool { return u.Role == SuperAdmin }
 
-const globalRole = `CASE WHEN u.auth_admin THEN 'super-admin' ELSE coalesce((SELECT role FROM app_roles WHERE user_id=u.id AND app=''),'') END`
+const globalRole = `CASE WHEN u.auth_admin THEN 'super-admin' ELSE 'guest' END`
 
 const userCols = `u.id,u.username,u.password_hash,` + globalRole + `,u.must_change,u.temp_expires,u.disabled,u.created_at`
 
@@ -263,28 +295,21 @@ func (s *Store) Users(search string) ([]User, error) {
 		`SELECT `+userCols+` FROM users u WHERE instr(u.username,?)>0 ORDER BY u.username`, NormalizeUsername(search))
 }
 
-// CreateUser adds an account with a temporary password. The role is one for
-// every app, or "".
-func (s *Store) CreateUser(username, hash, role string, tempFor time.Duration) (id int64, err error) {
+// CreateUser adds an account with a temporary password. The role is
+// SuperAdmin or Guest.
+func (s *Store) CreateUser(username, hash, role string, tempFor time.Duration) (int64, error) {
 	username = NormalizeUsername(username)
-	if !UsernameRE.MatchString(username) || !validRole("", role) {
+	if !UsernameRE.MatchString(username) || role != SuperAdmin && role != Guest {
 		return 0, ErrInvalid
 	}
-	err = s.tx(func(tx *sql.Tx) error {
-		r, err := tx.Exec(`INSERT INTO users(username,password_hash,auth_admin,must_change,temp_expires,created_at)
-			VALUES(?,?,?,1,?,?) ON CONFLICT DO NOTHING`, username, hash, role == SuperAdmin, s.now()+int64(tempFor.Seconds()), s.now())
-		if err = one(r, err); errors.Is(err, ErrNotFound) {
-			return ErrExists
-		} else if err != nil {
-			return err
-		}
-		if id, err = r.LastInsertId(); err != nil || role != Guest {
-			return err
-		}
-		_, err = tx.Exec(addGuest, id)
-		return err
-	})
-	return id, err
+	r, err := s.db.Exec(`INSERT INTO users(username,password_hash,auth_admin,must_change,temp_expires,created_at)
+		VALUES(?,?,?,1,?,?) ON CONFLICT DO NOTHING`, username, hash, role == SuperAdmin, s.now()+int64(tempFor.Seconds()), s.now())
+	if err = one(r, err); errors.Is(err, ErrNotFound) {
+		return 0, ErrExists
+	} else if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
 }
 
 // SetPassword replaces the password and ends every session of the user.
@@ -346,60 +371,110 @@ func (s *Store) DeleteUser(id int64) error { return s.guarded(id, `DELETE FROM u
 
 // ---- roles ----
 
-// These are all the roles there are. Apps receive them under these names.
+// The fixed roles are always there and cannot be changed or deleted. Apps
+// receive them under these names.
 const (
-	SuperAdmin = "super-admin" // manages the service, and is an admin in every app
-	Guest      = "guest"       // opens every app
+	SuperAdmin = "super-admin" // manages the service, and is app admin in every app
+	Guest      = "guest"       // has an account, and opens the apps they were added to
 	AppAdmin   = "app-admin"   // an admin in one app, who also lets guests into it
 	AppGuest   = "app-guest"   // opens one app
 )
 
-// Roles lists them, the most powerful first.
+// Roles lists the fixed ones, the most powerful first.
 var Roles = []string{SuperAdmin, AppAdmin, Guest, AppGuest}
 
-// validRole reports whether the role can be given in the app, or in every app
-// if app is "". No role at all is valid too.
-func validRole(app, role string) bool {
-	if app == "" {
-		return role == "" || role == SuperAdmin || role == Guest
-	}
-	return role == "" || role == AppAdmin || role == AppGuest
-}
-
-const addGuest = `INSERT INTO app_roles(user_id,app,role) VALUES(?,'','guest')`
-
-// SetRole replaces the role a user has in every app. "" takes it away. Roles
-// in single apps stay.
+// SetRole makes a user a super admin or a guest. Roles in single apps stay.
 func (s *Store) SetRole(id int64, role string) error {
-	if !validRole("", role) {
-		return ErrInvalid
-	}
-	stmts := []string{`DELETE FROM app_roles WHERE user_id=? AND app=''`, `UPDATE users SET auth_admin=0 WHERE id=?`}
 	switch role {
 	case SuperAdmin:
-		stmts[1] = `UPDATE users SET auth_admin=1 WHERE id=?`
+		return one(s.db.Exec(`UPDATE users SET auth_admin=1 WHERE id=?`, id))
 	case Guest:
-		stmts = append(stmts, addGuest)
+		return s.guarded(id, `UPDATE users SET auth_admin=0 WHERE id=?`)
 	}
-	return s.guarded(id, stmts...)
+	return ErrInvalid
 }
 
-// SetAppRoles replaces the roles a user has in the given apps, by app. "" takes
-// the role away. Other apps stay as they are.
-func (s *Store) SetAppRoles(userID int64, roles map[string]string) error {
+// Role is an extra role, which exists in one app only.
+type Role struct {
+	App, Name, Description string
+	Holders                int
+}
+
+// ExtraRoles lists the extra roles of one app, or of all if app is "".
+func (s *Store) ExtraRoles(app string) ([]Role, error) {
+	return query(s, func(r *sql.Rows, v *Role) error { return r.Scan(&v.App, &v.Name, &v.Description, &v.Holders) },
+		`SELECT app,name,description,(SELECT count(*) FROM extra_grants g WHERE g.app=r.app AND g.name=r.name)
+		FROM extra_roles r WHERE ?1='' OR app=?1 ORDER BY app,name`, app)
+}
+
+// CreateRole adds an extra role to an app. The names of the fixed ones are taken.
+func (s *Store) CreateRole(app, name, description string) error {
+	if app == "" || name == "" {
+		return ErrInvalid
+	}
+	if slices.Contains(Roles, name) {
+		return ErrExists
+	}
+	err := one(s.db.Exec(`INSERT INTO extra_roles(app,name,description) VALUES(?,?,?) ON CONFLICT DO NOTHING`, app, name, description))
+	if errors.Is(err, ErrNotFound) {
+		return ErrExists
+	}
+	return err
+}
+func (s *Store) DescribeRole(app, name, description string) error {
+	return one(s.db.Exec(`UPDATE extra_roles SET description=? WHERE app=? AND name=?`, description, app, name))
+}
+
+// DeleteRole takes an extra role away from everyone. They keep their fixed one.
+func (s *Store) DeleteRole(app, name string) error {
+	return one(s.db.Exec(`DELETE FROM extra_roles WHERE app=? AND name=?`, app, name))
+}
+
+// Grant is what a user has in one app: AppAdmin, AppGuest or "", and with one of
+// the first two any of the app's extra roles.
+type Grant struct {
+	Role  string
+	Extra []string
+}
+
+// String is for the audit log.
+func (g Grant) String() string {
+	if g.Role == "" {
+		return "none"
+	}
+	return strings.Join(append([]string{g.Role}, g.Extra...), ", ")
+}
+
+// SetAppRoles replaces what a user has in the given apps, by app. An empty
+// grant takes everything away. Other apps stay as they are.
+func (s *Store) SetAppRoles(userID int64, grants map[string]Grant) error {
 	return s.tx(func(tx *sql.Tx) error {
-		for app, role := range roles {
-			if app == "" || !validRole(app, role) {
+		for app, g := range grants {
+			if app == "" || g.Role != AppAdmin && g.Role != AppGuest && (g.Role != "" || len(g.Extra) > 0) {
 				return ErrInvalid
 			}
-			if _, err := tx.Exec(`DELETE FROM app_roles WHERE user_id=? AND app=?`, userID, app); err != nil {
-				return err
-			}
-			if role == "" {
+			if g.Role == "" { // takes the extra roles with it
+				if _, err := tx.Exec(`DELETE FROM app_roles WHERE user_id=? AND app=?`, userID, app); err != nil {
+					return err
+				}
 				continue
 			}
-			if _, err := tx.Exec(`INSERT INTO app_roles(user_id,app,role) VALUES(?,?,?)`, userID, app, role); err != nil {
+			if _, err := tx.Exec(`DELETE FROM extra_grants WHERE user_id=? AND app=?`, userID, app); err != nil {
 				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO app_roles(user_id,app,role) VALUES(?,?,?)
+				ON CONFLICT DO UPDATE SET role=excluded.role`, userID, app, g.Role); err != nil {
+				return err
+			}
+			extra := slices.Clone(g.Extra)
+			slices.Sort(extra)
+			for _, name := range slices.Compact(extra) {
+				err := one(tx.Exec(`INSERT INTO extra_grants(user_id,app,name) SELECT ?,app,name FROM extra_roles WHERE app=? AND name=?`, userID, app, name))
+				if errors.Is(err, ErrNotFound) {
+					return ErrInvalid // not a role of this app
+				} else if err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -408,29 +483,39 @@ func (s *Store) SetAppRoles(userID int64, roles map[string]string) error {
 
 // Access is what a user may do in one app.
 type Access struct {
-	Global string // SuperAdmin, Guest or ""
-	InApp  string // AppAdmin, AppGuest or ""
+	Global string // SuperAdmin or Guest
+	InApp  string // what was given in the app: AppAdmin, AppGuest or ""
+	Extra  []string
 }
+
+// Grant is the part that belongs to this very app.
+func (a Access) Grant() Grant { return Grant{a.InApp, a.Extra} }
 
 // Admin reports whether the user is an admin in the app.
 func (a Access) Admin() bool { return a.Global == SuperAdmin || a.InApp == AppAdmin }
 
 // Allowed reports whether the user can open the app at all.
-func (a Access) Allowed() bool { return len(a.Roles()) > 0 }
+func (a Access) Allowed() bool { return a.Global == SuperAdmin || a.InApp != "" }
 
-// Roles returns the roles that count in the app.
+// Roles returns the roles that count in the app. Super admins are app admins
+// in all of them.
 func (a Access) Roles() []string {
-	return slices.DeleteFunc([]string{a.Global, a.InApp}, func(r string) bool { return r == "" })
+	if !a.Allowed() {
+		return nil
+	}
+	role := a.InApp
+	if a.Global == SuperAdmin {
+		role = AppAdmin
+	}
+	return append([]string{role}, a.Extra...)
 }
 
-// Main returns the role that allows the most, or "".
+// Main returns the one role that says most about the user in the app, or "".
 func (a Access) Main() string {
-	for _, role := range Roles {
-		if role == a.Global || role == a.InApp {
-			return role
-		}
+	if a.Global == SuperAdmin {
+		return SuperAdmin
 	}
-	return ""
+	return a.InApp
 }
 
 // Any reports whether a path that needs one of the wanted roles is open. It is
@@ -444,10 +529,15 @@ func (a Access) Any(want []string) bool {
 
 func (s *Store) Access(userID int64, app string) (Access, error) {
 	var a Access
-	err := s.db.QueryRow(`SELECT `+globalRole+`,coalesce((SELECT role FROM app_roles WHERE user_id=u.id AND app=? AND app<>''),'')
-		FROM users u WHERE u.id=?`, app, userID).Scan(&a.Global, &a.InApp)
+	var extra string
+	err := s.db.QueryRow(`SELECT `+globalRole+`,coalesce((SELECT role FROM app_roles WHERE user_id=u.id AND app=?1),''),
+		coalesce((SELECT group_concat(name) FROM (SELECT name FROM extra_grants WHERE user_id=u.id AND app=?1 ORDER BY name)),'')
+		FROM users u WHERE u.id=?2`, app, userID).Scan(&a.Global, &a.InApp, &extra)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
+	}
+	if extra != "" {
+		a.Extra = strings.Split(extra, ",")
 	}
 	return a, err
 }

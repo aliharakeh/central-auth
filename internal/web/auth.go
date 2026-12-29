@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -282,9 +283,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 type appLink struct {
+	key       string
 	Name, URL string
 	Manage    string // where to manage its people, for those who may
 	Access    store.Access
+	Extra     []store.Role // those the user has, with their hints
 }
 
 func (s *Server) appLinks(userID int64) ([]appLink, error) {
@@ -294,7 +297,7 @@ func (s *Server) appLinks(userID int64) ([]appLink, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, appLink{Name: a.Name, URL: s.cfg().AppURL(a) + "/", Access: access, Manage: peopleURL(a)})
+		out = append(out, appLink{key: a.Key, Name: a.Name, URL: s.cfg().AppURL(a) + "/", Access: access, Manage: peopleURL(a)})
 	}
 	return out, nil
 }
@@ -311,6 +314,12 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request, sess *store.Sessio
 			l.Manage = ""
 		}
 		if l.Access.Allowed() {
+			extras, err := s.st.ExtraRoles(l.key)
+			if err != nil {
+				s.internal(w, r, err)
+				return
+			}
+			l.Extra = slices.DeleteFunc(extras, func(role store.Role) bool { return !slices.Contains(l.Access.Extra, role.Name) })
 			open = append(open, l)
 		}
 	}

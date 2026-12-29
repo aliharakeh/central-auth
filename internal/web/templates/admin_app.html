@@ -17,7 +17,7 @@
 <div class="grid items-end gap-4 sm:grid-cols-2"><div><label class="label" for="max_body_mb">Largest upload in MB</label><input class="input" id="max_body_mb" name="max_body_mb" inputmode="numeric" value="{{$f.MaxBodyMB}}" autocomplete="off"></div>
 <div><label class="label" for="upstream_host">Host header (optional)</label><input class="input" id="upstream_host" name="upstream_host" value="{{$f.UpstreamHost}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="localhost"></div></div>
 <div><label class="label" for="rules">Parts that need a certain role</label><textarea class="input min-h-20 font-mono" id="rules" name="rules" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="/settings app-admin" aria-describedby="rules-hint">{{$f.Rules}}</textarea>
-<p class="hint" id="rules-hint">One path per line, then who may open it: app-admin, guest, app-guest or super-admin. Super admins always may.</p></div>
+<p class="hint" id="rules-hint">One path per line, then who may open it: app-admin, app-guest, super-admin or a role from the "Roles" tab. Super admins always may.</p></div>
 </div></details>
 <button class="button">{{if .Data.New}}Add app{{else}}Save app{{end}}</button>
 </form>

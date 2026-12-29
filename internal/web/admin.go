@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"central-auth/internal/config"
 	"central-auth/internal/password"
 	"central-auth/internal/store"
 )
@@ -111,7 +112,8 @@ var notices = map[string]string{
 	"deleted":  "Deleted.",
 	"unlocked": "Login delays cleared.",
 	"ended":    "Sessions ended.",
-	"app":      "App saved. Super admins and guests of every app can open it. Add people to let others in.",
+	"created":  "Role created. Give it to people on the page of the app or of a user.",
+	"app":      "App saved. Super admins can open it. Add people to let others in.",
 	"checking": "Checking again. Reload this page in a moment.",
 	"removed":  "App removed. Its people are kept, in case you add it again.",
 }
@@ -170,7 +172,7 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request, sess *store.
 		case "admins":
 			match = u.SuperAdmin()
 		case "guests":
-			match = u.Role == store.Guest
+			match = !u.SuperAdmin()
 		case "closed":
 			match = !u.Disabled && len(row.Reach) == 0
 		case "expired":
@@ -201,7 +203,7 @@ func (s *Server) showTemp(w http.ResponseWriter, r *http.Request, sess *store.Se
 }
 
 func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	username, role := store.NormalizeUsername(r.PostFormValue("username")), r.PostFormValue("role")
+	username, role := store.NormalizeUsername(r.PostFormValue("username")), cmp.Or(r.PostFormValue("role"), store.Guest)
 	apps, detail, err := s.formRoles(r.PostForm)
 	if err != nil { // before the account exists
 		s.problem(w, r, sess, err)
@@ -217,7 +219,7 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request, sess *s
 		s.problem(w, r, sess, err)
 		return
 	}
-	s.audit(r, sess.User.Username, "user_created", username, globalDetail(role))
+	s.audit(r, sess.User.Username, "user_created", username, role)
 	if len(apps) > 0 {
 		if err := s.st.SetAppRoles(id, apps); err != nil {
 			s.problem(w, r, sess, err)
@@ -249,7 +251,8 @@ func (s *Server) withUser(h userHandler) handler {
 // userApp is one app on a user's page.
 type userApp struct {
 	cell
-	Last int64
+	Extras []store.Role // that can be given in the app
+	Last   int64
 }
 
 // Given reports whether the user has a role in this very app, rather than one
@@ -269,7 +272,11 @@ func (s *Server) userApps(userID int64) ([]userApp, error) {
 		if err != nil && (userID != 0 || !errors.Is(err, store.ErrNotFound)) {
 			return nil, err
 		}
-		out = append(out, userApp{cell{a, access}, visits[a.Key]})
+		extras, err := s.st.ExtraRoles(a.Key)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, userApp{cell{a, access}, extras, visits[a.Key]})
 	}
 	return out, nil
 }
@@ -309,9 +316,9 @@ func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *s
 		event, ok, err = "user_enabled", "enabled", s.st.Enable(u.ID)
 	case "delete":
 		event, ok, back, err = "user_deleted", "deleted", "/admin/users", s.st.DeleteUser(u.ID)
-	case "role": // the one for every app
+	case "role": // super admin or guest
 		role := r.PostFormValue("role")
-		event, detail, err = "roles_changed", globalDetail(role), s.st.SetRole(u.ID, role)
+		event, detail, err = "roles_changed", "now: "+role, s.st.SetRole(u.ID, role)
 		if role != u.Role && role == store.SuperAdmin {
 			event = "auth_admin_granted"
 		} else if role != u.Role && u.SuperAdmin() {
@@ -325,7 +332,7 @@ func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *s
 		err = s.st.ClearAttempts("user:"+k, "device:"+k+":%", fmt.Sprintf("confirm:%d", u.ID))
 	case "roles":
 		event = "roles_changed"
-		var apps map[string]string
+		var apps map[string]store.Grant
 		if apps, detail, err = s.formRoles(r.PostForm); err == nil {
 			err = s.st.SetAppRoles(u.ID, apps)
 		}
@@ -365,32 +372,47 @@ func label(name string) string {
 	return strings.ToUpper(name[:min(1, len(name))]) + name[min(1, len(name)):]
 }
 
-func globalDetail(role string) string { return "every app: " + cmp.Or(role, "none") }
-
-// roleField names the choice of a role in one app, in a form with several.
-func roleField(app string) string { return "role." + app }
+// formGrant reads the choice for one app. A form with several apps names its
+// fields "role.app1" and "extra.app1", others "role" and "extra".
+func formGrant(form url.Values, suffix, fallback string) store.Grant {
+	return store.Grant{Role: cmp.Or(form.Get("role"+suffix), fallback), Extra: form["extra"+suffix]}
+}
 
 // formRoles reads the roles in single apps from a form about one user. The form
 // names each app it showed, so an app that was added in the meantime is left
 // alone. "drop" takes away the role in one app and leaves the rest unsaved.
-func (s *Server) formRoles(form url.Values) (roles map[string]string, detail string, err error) {
+func (s *Server) formRoles(form url.Values) (grants map[string]store.Grant, detail string, err error) {
 	if form.Has("drop") {
 		form = url.Values{"app": form["drop"]}
 	}
-	roles = map[string]string{}
+	grants = map[string]store.Grant{}
 	var now []string
 	for _, a := range s.cfg().Apps {
 		if !slices.Contains(form["app"], a.Key) {
 			continue
 		}
-		role := form.Get(roleField(a.Key))
-		if role != "" && role != store.AppAdmin && role != store.AppGuest {
-			return nil, "", store.ErrInvalid
+		g := formGrant(form, "."+a.Key, "")
+		if err := s.checkGrant(a.Key, g); err != nil {
+			return nil, "", err
 		}
-		roles[a.Key] = role
-		now = append(now, a.Key+" now: "+cmp.Or(role, "none"))
+		grants[a.Key] = g
+		now = append(now, a.Key+" now: "+g.String())
 	}
-	return roles, strings.Join(now, "; "), nil
+	return grants, strings.Join(now, "; "), nil
+}
+
+// checkGrant refuses what does not exist in the app, before anything is stored.
+func (s *Server) checkGrant(app string, g store.Grant) error {
+	if g.Role != store.AppAdmin && g.Role != store.AppGuest && (g.Role != "" || len(g.Extra) > 0) {
+		return store.ErrInvalid
+	}
+	extra, err := s.st.ExtraRoles(app)
+	for _, name := range g.Extra {
+		if err == nil && !slices.ContainsFunc(extra, func(r store.Role) bool { return r.Name == name }) {
+			return store.ErrInvalid
+		}
+	}
+	return err
 }
 
 func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -420,10 +442,16 @@ func (s *Server) adminEndAll(w http.ResponseWriter, r *http.Request, sess *store
 	redirect(w, r, "/login?out=1")
 }
 
-// roleUse is one of the roles, and how many people have it somewhere.
+// roleUse is one of the fixed roles, and how many people have it somewhere.
 type roleUse struct {
 	Role   string
 	People int
+}
+
+// appRoles are the extra roles of one app.
+type appRoles struct {
+	App   config.App
+	Roles []store.Role
 }
 
 func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -438,7 +466,17 @@ func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.
 		}
 		uses = append(uses, use)
 	}
-	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles", uses, err)
+	extra, err2 := s.st.ExtraRoles("")
+	apps := make([]appRoles, len(d.apps))
+	for i, a := range d.apps {
+		apps[i].App = a
+		for _, role := range extra {
+			if role.App == a.Key {
+				apps[i].Roles = append(apps[i].Roles, role)
+			}
+		}
+	}
+	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles", map[string]any{"Fixed": uses, "Apps": apps}, errors.Join(err, err2))
 }
 
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, sess *store.Session) {

@@ -1,6 +1,7 @@
-{{define "lead"}}<p class="mt-1 text-sm text-muted">There are four. Super admin and guest count in every app, the other two in one app.</p>{{end}}
-{{define "body"}}
-<ul class="card divide-y divide-line text-sm">{{range .Data}}<li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4"><div class="min-w-48 flex-1"><p class="font-medium">{{label .Role}}</p><p class="mt-1 text-muted">{{hint .Role}} Apps receive it as <code>{{.Role}}</code>.</p></div>
-<a class="link" href="/admin/access?role={{.Role}}">{{plural .People "person" "people"}}</a></li>{{end}}</ul>
-<p class="mt-4 text-sm text-muted">Give a role on the page of a user, or add people on the page of an app. People without a role cannot open any app.</p>
+{{define "lead"}}<p class="mt-1 text-sm text-muted">Four roles are built in and always there: two for this service, two for each app. Each app can add roles of its own.</p>{{end}}
+{{define "body"}}{{$d := .Data}}
+<section class="card mb-6"><h2 class="card-title px-5 py-4">Built in</h2><ul class="divide-y divide-line border-t border-line text-sm">{{range $d.Fixed}}<li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4"><div class="min-w-48 flex-1"><p class="font-medium">{{label .Role}}</p><p class="mt-1 text-muted">{{hint .Role}}</p></div>
+<a class="link" href="/admin/access?role={{.Role}}">{{plural .People "person" "people"}}</a></li>{{end}}</ul></section>
+<section class="card"><h2 class="card-title px-5 py-4">Roles of single apps</h2><ul class="divide-y divide-line border-t border-line text-sm">{{range $d.Apps}}<li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4"><span class="avatar app" aria-hidden="true">{{initial .App.Name}}</span><span class="min-w-0 flex-1"><span class="block font-medium">{{.App.Name}}</span><span class="mt-1 flex flex-wrap gap-1.5">{{range .Roles}}<span class="badge">{{label .Name}}</span>{{else}}<span class="text-muted">No extra roles</span>{{end}}</span></span>
+<a class="button quiet small" href="/admin/apps/{{.App.Key}}/roles" aria-label="Edit roles of {{.App.Name}}">Edit</a></li>{{else}}<li class="px-5 py-4 text-muted">No apps yet.</li>{{end}}</ul></section>
 {{end}}
