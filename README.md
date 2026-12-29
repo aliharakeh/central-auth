@@ -99,7 +99,7 @@ agents, mention the file in the app's `AGENTS.md`.
 
 ### Let an AI agent add an app
 
-Open this repository in Claude Code and say: "add the app in ../your-app to central-auth". It finds the
+Open this repository in Claude Code, or in [OpenCode](https://opencode.ai), which finds the same skills, and say: "add the app in ../your-app to central-auth". It finds the
 app's routes, writes them down with who may use each, and shows you the changes before it applies them. The same commands work by hand:
 
 ```sh
