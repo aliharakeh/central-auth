@@ -5,8 +5,8 @@
   "upstream": "http://127.0.0.1:8770",
   "deny_unlisted": true,
   "rules": [
-    { "path": "/", "roles": ["app-guest"] },
-    { "path": "/static", "roles": ["app-guest"] },
+    { "path": "/", "methods": ["GET"], "roles": ["app-guest"] },
+    { "path": "/static", "methods": ["GET"], "roles": ["app-guest"] },
     { "path": "/api/reports", "methods": ["GET"], "roles": ["app-guest"] },
     { "path": "/api/reports", "roles": ["report-editor"] },
     { "path": "/api/settings", "roles": ["app-admin"] }

@@ -227,8 +227,8 @@ which opens nothing that you forgot, here with an app that guests may only read:
 ```json
 "deny_unlisted": true,
 "rules": [
-  { "path": "/", "roles": ["app-guest"] },
-  { "path": "/static", "roles": ["app-guest"] },
+  { "path": "/", "methods": ["GET"], "roles": ["app-guest"] },
+  { "path": "/static", "methods": ["GET"], "roles": ["app-guest"] },
   { "path": "/api", "methods": ["GET"], "roles": ["app-guest"] }
 ]
 ```
@@ -425,7 +425,8 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
 
    A rule can have `methods`, such as `["GET"]`, and then counts only for those. `GET` includes `HEAD`. Or it has
-   `"public": true` in place of `roles`. The longest path with a rule for the method decides. In the dashboard a rule is
+   `"public": true` in place of `roles`. The longest path with a rule for the method decides.
+   With `/` at the end, a rule covers only what is below. In the dashboard a rule is
    one line, with `PUBLIC` in capitals for a public one:
 
    ```text
