@@ -33,13 +33,17 @@ var identityHeaders = []string{"Remote-User", "Remote-Name", "Remote-Email", "Re
 	"X-WebAuth-User", "X-WebAuth-Name", "X-WebAuth-Email", "X-WebAuth-Role", "X-WebAuth-Groups", "X-WebAuth-Fullname",
 	"X-Auth-Username", "X-Auth-Name", "X-Auth-Email", "X-Auth-Groups", "X-Auth-Role", "X-Auth-Roles", "X-User", "X-Email"}
 
-// ClearedHeaders are the common identity headers that a browser could forge,
-// because this app trusts headers but these are not set for it.
+// originHeaders make some frameworks believe in another path, which would get
+// around the rules, or in another address of the visitor or of the app.
+var originHeaders = []string{"X-Original-URL", "X-Original-URI", "X-Original-Path", "X-Rewrite-URL", "X-Original-Method", "X-Original-Host",
+	"Forwarded", "X-Forwarded", "X-Forwarded-Port", "X-Forwarded-Scheme", "X-Forwarded-Server", "X-Forwarded-Ssl", "X-Forwarded-Path", "X-Forwarded-Uri",
+	"X-Host", "X-Client-IP", "Client-IP", "True-Client-IP", "X-Cluster-Client-IP", "CF-Connecting-IP", "Fastly-Client-IP", "X-Originating-IP",
+	"X-Remote-IP", "X-Remote-Addr"}
+
+// ClearedHeaders are headers that only a proxy should send. NGINX removes them
+// for every app, because any of them could come from the browser.
 func (a App) ClearedHeaders() []string {
-	if a.UserHeader == "" && a.RolesHeader == "" {
-		return nil
-	}
-	return slices.DeleteFunc(slices.Clone(identityHeaders), func(h string) bool {
+	return slices.DeleteFunc(slices.Concat(originHeaders, []string{"X-Auth-Sent-Roles"}, identityHeaders), func(h string) bool {
 		return strings.EqualFold(h, a.UserHeader) || strings.EqualFold(h, a.RolesHeader)
 	})
 }

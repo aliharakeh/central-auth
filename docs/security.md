@@ -24,7 +24,7 @@ hashes of tokens.
 | Locking out a real user by guessing | Browsers that signed in before have a separate allowance |
 | Finding out usernames | Same message and same hashing work for every failure |
 | One hacked app attacking others | Separate `__Host-` cookie per app with its own host (see Limits for apps with a `path`); login cookies are never forwarded |
-| Users forging identity headers | NGINX overwrites them, also under the names set for an app, and then removes other common ones, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
+| Users forging identity headers | NGINX overwrites them, also under the names set for an app, and removes other common ones and those that name another path or address, such as `X-Original-URL` and `Forwarded`, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
 | Forged requests from other sites | Origin check on every change, for this service and for the apps |
 | A public path opening more than meant | It covers exactly one path, or a folder if it ends with `/`. Paths with `;`, `//`, dots or encoded slashes are refused. The service must still allow each request, and the app gets no user |
 | Redirect abuse | Only paths on configured apps are accepted |
@@ -51,6 +51,6 @@ hashes of tokens.
 - Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves. An app that ignores upper and lower case in paths can be reached around a rule, unless `deny_unlisted` is on.
 - Rules with methods trust the method of the request. NGINX removes the headers that change it, but a form field such as `_method` can still do so in some frameworks.
 - Public paths can be called by anyone, as often as they like. The app has to check and limit such requests.
-- NGINX removes only common identity headers, and only for apps with `user_header` or `roles_header`. An app that trusts others must have that switched off.
+- NGINX removes only common identity, path and address headers. An app that trusts others must have that switched off. An app whose own pages send one of those names, such as `X-User`, does not receive it.
 - Audit entries are removed after one year.
 - The dashboard counts usage. The database keeps which user opened which app on which day, and when last, for 90 days. It records no pages.

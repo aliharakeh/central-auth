@@ -119,7 +119,7 @@ func TestSentRoles(t *testing.T) {
 	if strings.HasPrefix(cleared, "Remote-User ") || !strings.Contains(cleared, "Remote-Email ") {
 		t.Error(cleared)
 	}
-	if (App{}).ClearedHeaders() != nil {
-		t.Error("headers cleared for an app without extra ones")
+	if all := strings.Join((App{}).ClearedHeaders(), " ") + " "; !strings.Contains(all, "X-Original-URL ") || !strings.Contains(all, "Remote-User ") {
+		t.Error("an app without extra headers must be protected too:", all)
 	}
 }
