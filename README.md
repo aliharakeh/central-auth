@@ -6,8 +6,6 @@ You built a handful of useful apps. Now each needs a login, users, passwords and
 central-auth does that part once, for all of them. Put it next to NGINX, add an app in the dashboard,
 and only the people you choose can open it. **Your apps need no login code at all.**
 
-![The dashboard: users, apps, logins of the last 14 days and what needs attention](docs/images/overview.png)
-
 ## Why you'll want it
 
 - **Stop writing login pages.** An app just reads who is signed in from a request header. It can be your own or a ready-made one, on the same server, in Docker or on another machine.
@@ -29,8 +27,6 @@ and only the people you choose can open it. **Your apps need no login code at al
 | 📜 **Sessions and audit log** | See who is signed in, end a session, and look up who changed what |
 | 🧰 **Easy to run** | Built-in backup, a `doctor` command that checks the setup, and guides for every step |
 | 🤖 **Ready for AI agents** | Comes with skills, so Claude Code can set up the server or connect an app for you |
-
-![The access page: every person against every app, with their roles](docs/images/access.png)
 
 ## Security you don't have to build
 
