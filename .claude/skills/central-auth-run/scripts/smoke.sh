@@ -54,5 +54,12 @@ expect "dashboard"              "200" "$base/admin"
 expect "create user"            "200" -d username=someone "$base/admin/users"
 expect "sign out"               "303 $base/login?out=1" -X POST "$base/logout"
 expect "dashboard closed"       "303 $base/login" "$base/admin"
+cat > app.json <<'JSON'
+{ "key": "added", "host": "added.localhost:9100", "upstream": "8766", "rules": [{ "path": "/open", "public": true }] }
+JSON
+expect "unknown app"            "403" -H "X-Auth-App: added" http://127.0.0.1:9101/verify
+if "$bin" -config config.json app apply app.json > out 2>&1; then echo "a public path was added without consent" >&2; exit 1; fi
+"$bin" -config config.json app apply app.json --allow-public > out
+expect "app added by a command" "401" -H "X-Auth-App: added" http://127.0.0.1:9101/verify
 expect "session check"          "401" -H "X-Auth-App: demo" http://127.0.0.1:9101/verify
 echo "smoke test passed"

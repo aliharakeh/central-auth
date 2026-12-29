@@ -361,6 +361,7 @@ func TestLiveIP(t *testing.T) {
 func TestLiveRules(t *testing.T) {
 	const ip = "203.0.113.10"
 	guest, admin := []string{"app-guest"}, []string{"app-admin"}
+	var apps []config.App
 	l := start(t, ip, func(upstream string) []config.App {
 		names := config.App{UserHeader: "Remote-User", RolesHeader: "Remote-Groups", RoleNames: map[string]string{"app-guest": "Viewer of all"}}
 		one := names
@@ -371,7 +372,8 @@ func TestLiveRules(t *testing.T) {
 		two.Rules = one.Rules
 		own := config.App{Key: "own", Host: "own.example.com", Upstream: upstream, PassCookies: true, Rules: []config.Rule{
 			{Path: "/admin", Roles: admin}, {Path: "/hooks/", Public: true}, {Path: "/admin/hook", Methods: []string{"POST"}, Public: true}}}
-		return []config.App{one, two, own, {Key: "three", Path: "/three", Upstream: upstream, KeepPath: true, DenyUnlisted: true}}
+		apps = []config.App{one, two, own, {Key: "three", Path: "/three", Upstream: upstream, KeepPath: true, DenyUnlisted: true}}
+		return apps
 	})
 	u, err := l.st.UserByName("lina")
 	l.must(err)
@@ -413,6 +415,30 @@ func TestLiveRules(t *testing.T) {
 		{"other method of it, guest", "own.example.com/admin/hook", []string{"Cookie", own}, 403, ""},
 		{"not public", "own.example.com/", nil, 401, ""},
 	})
+
+	// "app routes" must say the same as NGINX, for a guest and for a stranger.
+	for _, c := range []struct {
+		base, cookie string
+		app          config.App
+	}{{ip + "/one", in, apps[0]}, {"own.example.com", own, apps[2]}} {
+		for _, path := range []string{"/", "/api", "/api/", "/api/x", "/api-keys", "/health", "/health/x", "/healthy", "/other", "/admin", "/admin/hook",
+			"/admin/hook/x", "/administrator", "/hooks", "/hooks/", "/hooks/a/b"} {
+			for _, method := range []string{"GET", "HEAD", "POST", "DELETE"} {
+				guest, stranger := 403, 401
+				switch c.app.Who(method, path) {
+				case config.NeedPublic:
+					guest, stranger = 200, 200
+				case "app-guest":
+					guest = 200
+				}
+				if path == "/hooks" { // NGINX adds the slash
+					continue
+				}
+				l.check([]request{{method + " " + path + ", guest", c.base + path, []string{"Method", method, "Cookie", c.cookie}, guest, ""},
+					{method + " " + path + ", stranger", c.base + path, []string{"Method", method}, stranger, ""}})
+			}
+		}
+	}
 
 	l.must(l.st.SetAppRoles(u.ID, map[string]store.Grant{"one": {Role: store.AppAdmin}}))
 	l.check([]request{

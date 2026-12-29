@@ -636,6 +636,45 @@ func TestReadyMadeAppInDashboard(t *testing.T) {
 	want(t, "is only a role", len(e.s.cfg().App("wiki").PublicRules()), 0)
 }
 
+// Commands change the apps file while the service runs.
+func TestAppsChangedByACommand(t *testing.T) {
+	const ip = "https://203.0.113.10"
+	e := setupApps(t, "203.0.113.10")
+	e.user("boss", true)
+	b := e.browser()
+	b.post(ip+"/login", "username", "boss", "password", goodPassword)
+	b.post(ip+"/admin/apps", "name", "first", "local", "8001")
+
+	command := func(key string) {
+		now, unlock, err := e.s.cfg().LockApps()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		next, err := now.WithManaged(append(now.Managed(), config.App{Key: key, Path: "/" + key, Upstream: "http://127.0.0.1:8002"}))
+		if err == nil {
+			err = next.SaveManaged()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	command("second")
+	want(t, "not known yet", e.s.cfg().App("second") == nil, true)
+	want(t, "saving in the dashboard keeps it", b.post(ip+"/admin/apps", "name", "third", "local", "8003").StatusCode, 303)
+	want(t, "all three", len(e.s.cfg().Managed()), 3)
+	command("fourth")
+	want(t, "reload", e.s.Reload(), nil)
+	want(t, "known", e.s.cfg().App("fourth") != nil, true)
+
+	if err := os.WriteFile(e.s.cfg().AppsFile(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "broken file", e.s.Reload() != nil, true)
+	want(t, "keeps the old apps", len(e.s.cfg().Managed()), 4)
+	want(t, "saves nothing over it", b.post(ip+"/admin/apps", "name", "fifth", "local", "8005").StatusCode, 500)
+}
+
 func TestVerifyRules(t *testing.T) {
 	e := setupApps(t, "auth.example.com", config.App{Key: "one", Host: "one.example.com", Upstream: "http://127.0.0.1:81",
 		RolesHeader: "Remote-Groups", RoleNames: map[string]string{"app-guest": "Viewer"}})

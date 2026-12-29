@@ -73,7 +73,7 @@ func Run(configPath string, d Dirs, run func(...string) (string, error)) error {
 	if err := os.Chmod(d.State, 0o755); err != nil { // the umask may have hidden it
 		return err
 	}
-	unlock, err := lock(filepath.Join(d.State, "lock"))
+	unlock, err := config.Lock(filepath.Join(d.State, "lock"))
 	if err != nil {
 		return err
 	}

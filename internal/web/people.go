@@ -200,7 +200,7 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request, sess *store.
 	name := slug(r.PostFormValue("name")) // "Report reader" becomes report-reader
 	err := store.ErrInvalid
 	if config.NameRE.MatchString(name) {
-		err = s.st.CreateRole(app.Key, name, clip(r.PostFormValue("description")))
+		err = s.st.CreateRole(app.Key, name, config.Clip(r.PostFormValue("description")))
 	}
 	if err != nil {
 		s.problem(w, r, sess, err)
@@ -208,11 +208,6 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 	s.audit(r, sess.User.Username, "role_created", app.Key+":"+name, "")
 	redirect(w, r, rolesURL(app)+"?ok=created")
-}
-
-func clip(d string) string {
-	r := []rune(strings.TrimSpace(d))
-	return string(r[:min(200, len(r))])
 }
 
 func (s *Server) rolePage(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
@@ -233,7 +228,7 @@ func (s *Server) changeRole(w http.ResponseWriter, r *http.Request, sess *store.
 	err := store.ErrNotFound
 	switch r.PathValue("action") {
 	case "describe":
-		event, ok, err = "role_described", "saved", s.st.DescribeRole(app.Key, name, clip(r.PostFormValue("description")))
+		event, ok, err = "role_described", "saved", s.st.DescribeRole(app.Key, name, config.Clip(r.PostFormValue("description")))
 	case "delete":
 		event, ok, err = "role_deleted", "deleted", s.st.DeleteRole(app.Key, name)
 	}

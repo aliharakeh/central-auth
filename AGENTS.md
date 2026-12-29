@@ -10,6 +10,7 @@ Before starting, read the skill that matches the task:
 | Run it locally, test it, change its code | `.claude/skills/central-auth-run/SKILL.md` |
 | Set up the service on a new server | `.claude/skills/central-auth-setup/SKILL.md` |
 | Put an app behind the login, use roles in an app | `.claude/skills/central-auth-connect-app/SKILL.md` |
+| Given an app's repository or folder: add it to the login, manage its routes, roles and people | `.claude/skills/central-auth-manage/SKILL.md` |
 | Configure, back up, upgrade or troubleshoot a running server | `.claude/skills/central-auth-operate/SKILL.md` |
 
 `central-auth-connect-app` is also copied into the repositories of the apps, so

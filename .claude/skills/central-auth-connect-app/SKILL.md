@@ -376,8 +376,18 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    server. Problems, such as an app that does not answer, are shown there too.
    Continue with 4.5 if the app has a new hostname, otherwise with step 5.
 
+   **Or use the command line**, which suits scripts and AI agents. `central-auth print app` shows an example of
+   the file. It has the fields of the table below, and `extra_roles` with a `name` and `description` each:
+
+   ```sh
+   sudo -u central-auth central-auth app apply - --dry-run < app.json    # shows the changes
+   sudo -u central-auth central-auth app apply - < app.json
+   ```
+
+   Such an app also appears in the dashboard and can be changed in both places.
+
    **Or write it into the config file**, to `apps` in `/etc/central-auth/config.json`.
-   Use one way or the other for an app. The dashboard cannot change apps from the file:
+   Use this or the other two for an app. The dashboard and the commands cannot change apps from the file:
 
    ```json
    {
@@ -466,6 +476,8 @@ person in one app:
 - **App guest**: opens this app, without its admin part.
 - **App admin**: admin in this app. Also lets existing users into it as app guests, removes them, and manages the extra roles. They cannot create accounts, appoint other admins, or see other apps.
 - **Extra roles** of this app: create them on its page, tab "Roles". Then tick them next to app guest or app admin.
+
+On the command line: `sudo -u central-auth central-auth access set lina reports app-guest,report-reader`.
 
 An app admin does this from the start page, "People and roles" next to the app.
 

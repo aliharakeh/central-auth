@@ -77,14 +77,31 @@ func serve(cfg *config.Config) error {
 		slog.Error("tell systemd the service is ready", "err", err)
 	}
 
+	// Commands such as "app apply" change the apps while this runs.
+	watch := time.NewTicker(time.Second)
+	defer watch.Stop()
+	broken := ""
+
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()
 	for {
 		if err := st.Prune(); err != nil {
 			slog.Error("remove expired data", "err", err)
 		}
+	wait:
 		select {
 		case <-tick.C:
+		case <-watch.C:
+			// A file that cannot be used changes nothing. Say so once.
+			err := srv.Reload()
+			if err != nil && err.Error() != broken {
+				slog.Error("read the changed apps, keeping the old ones", "err", err)
+			}
+			broken = ""
+			if err != nil {
+				broken = err.Error()
+			}
+			goto wait
 		case err := <-failed:
 			return err
 		case <-ctx.Done():

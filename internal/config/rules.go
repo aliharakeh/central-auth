@@ -15,6 +15,33 @@ type Rule struct {
 	Public  bool     `json:"public,omitempty"`
 }
 
+// String writes a rule in one line: "GET,POST /reports app-guest". A public one
+// has PUBLIC in place of the roles, which cannot be a role's name.
+func (r Rule) String() string {
+	who := strings.Join(r.Roles, ",")
+	if r.Public {
+		who = NeedPublic
+	}
+	return strings.TrimSpace(strings.Join(r.Methods, ",") + " " + r.Path + " " + who)
+}
+
+// ParseRule reads what String writes. Validate checks the result.
+func ParseRule(line string) Rule {
+	var r Rule
+	words := strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })
+	for len(words) > 0 && !strings.HasPrefix(words[0], "/") {
+		r.Methods, words = append(r.Methods, strings.ToUpper(words[0])), words[1:]
+	}
+	if len(words) == 0 {
+		return Rule{Path: line} // refused as a path
+	}
+	r.Path, r.Roles = words[0], words[1:]
+	if len(r.Roles) == 1 && r.Roles[0] == NeedPublic {
+		r.Roles, r.Public = nil, true
+	}
+	return r
+}
+
 // Methods that a rule can name.
 var Methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
@@ -141,6 +168,44 @@ func Needed(need, method string) string {
 		}
 	}
 	return ""
+}
+
+// Who says in one word who may send a request, for people and for lists of
+// expected results: "PUBLIC", "app-guest" for everyone in the app, "app-admin",
+// "super-admin", or the extra roles that open it beside app admins. path is the
+// one the app sees.
+func (a App) Who(method, path string) string {
+	need, found := a.Default(), Location{}
+	for _, l := range a.Locations() {
+		if l.Exact && l.Path == path {
+			need = l.Need
+			break
+		}
+		if !l.Exact && strings.HasPrefix(path, l.Path) && len(l.Path) > len(found.Path) {
+			need, found = l.Need, l
+		}
+	}
+	return WhoOf(Needed(need, method))
+}
+
+// WhoOf shortens the roles of a rule to those that matter.
+func WhoOf(need string) string {
+	roles := strings.Split(need, ",")
+	switch {
+	case need == NeedPublic:
+		return need
+	case need == NeedAny || slices.Contains(roles, "app-guest"):
+		return "app-guest"
+	}
+	extra := slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return r == "app-admin" || r == "super-admin" })
+	switch {
+	case len(extra) > 0:
+		slices.Sort(extra)
+		return strings.Join(slices.Compact(extra), ",")
+	case slices.Contains(roles, "app-admin"):
+		return "app-admin"
+	}
+	return "super-admin"
 }
 
 // ByMethod reports whether a rule depends on the method.

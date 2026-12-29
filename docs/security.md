@@ -43,6 +43,7 @@ hashes of tokens.
 - A hacked app can misuse the sessions of people while they use it.
 - Apps with a `path` share one browser origin with each other, the login page and the dashboard. The server still checks roles per app, but browsers do not separate the apps: a script in one hacked app can act in the others, and in the dashboard, as the person who has it open. It can also show a convincing login form. NGINX keeps such apps from setting login cookies, clearing the browser's data or installing a service worker for the whole address. Use this only for apps you trust, and give apps their own hostnames once there is a domain.
 - A self-signed certificate does not protect against someone who can intercept the connection.
+- Whoever may run commands as the user `central-auth` can do everything a super admin can, without a password. Commands are in the audit log as "(command line)", without the name of the person. Give an AI agent this access only if it may manage the login, and look at its dry runs.
 - Root access to the server defeats everything.
 - Open WebSocket connections and running downloads continue after logout. New requests are refused.
 - Apps receive no cookies unless `pass_cookies` is set. Then they get their own, and NGINX removes the login cookies. Such an app must take the user from `X-Auth-User` on every request, not from its own cookie: that cookie survives a logout, and the next person may use the same browser.
