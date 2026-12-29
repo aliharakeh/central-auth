@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"central-auth/internal/store"
 )
 
 // Words for the templates: what the program calls something, for people.
@@ -14,7 +16,7 @@ var eventWords = map[string]string{
 	"user_created": "Created user", "user_deleted": "Deleted user", "user_disabled": "Disabled user", "user_enabled": "Enabled user",
 	"admin_created": "Created admin", "admin_recovered": "Recovered admin",
 	"password_reset": "Reset password", "password_changed": "Changed password", "delays_cleared": "Cleared login delays",
-	"auth_admin_granted": "Made system admin", "auth_admin_revoked": "Removed system admin", "roles_changed": "Changed access",
+	"auth_admin_granted": "Made super admin", "auth_admin_revoked": "Removed super admin", "roles_changed": "Changed access",
 	"session_ended": "Ended session", "sessions_ended": "Ended sessions",
 	"role_created": "Created role", "role_described": "Described role", "role_deleted": "Deleted role",
 	"app_added": "Added app", "app_changed": "Changed app", "app_removed": "Removed app",
@@ -37,6 +39,29 @@ func eventTone(name string) string {
 		return "ok"
 	}
 	return ""
+}
+
+// roleHint says what a role allows. "" is no role for every app.
+func roleHint(role string) string {
+	switch role {
+	case store.SuperAdmin:
+		return "Admin in every app. Also manages users, apps, sessions and everyone's roles."
+	case store.Guest:
+		return "Opens every app as a guest, also apps added later."
+	case store.AppAdmin:
+		return "Admin in this app. Also lets guests into it."
+	case store.AppGuest:
+		return "Opens this app as a guest."
+	}
+	return "Opens only the apps where they have a role."
+}
+
+// roleLabel is how people read a role: "app-admin" is "App admin".
+func roleLabel(role string) string {
+	if role == "" {
+		return "Chosen apps only"
+	}
+	return label(role)
 }
 
 // ago is a time in the words people use. The exact one belongs next to it.

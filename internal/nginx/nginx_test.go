@@ -25,7 +25,7 @@ func TestRender(t *testing.T) {
 		}
 	}
 	c.AdminAllowCIDRs = []string{"10.8.0.0/24"}
-	c.Apps[0].Rules = []config.Rule{{Path: "/settings", Roles: []string{"manager", "admin"}}}
+	c.Apps[0].Rules = []config.Rule{{Path: "/settings", Roles: []string{"app-admin", "guest"}}}
 	if files, err = Render(c); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestRender(t *testing.T) {
 	if strings.Count(conf, "{") != strings.Count(conf, "}") {
 		t.Error("unbalanced braces")
 	}
-	for _, want := range []string{"allow 10.8.0.0/24;\n        deny all;", `X-Auth-Require "manager,admin";`,
+	for _, want := range []string{"allow 10.8.0.0/24;\n        deny all;", `X-Auth-Require "app-admin,guest";`,
 		"location ^~ /settings {\n        auth_request /_central_auth_rule_0;"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("missing %q", want)

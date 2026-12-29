@@ -2,12 +2,11 @@
 {{define "body"}}{{$d := .Data}}{{$p := $d.P}}{{$app := $d.App}}
 <div class="max-w-3xl space-y-6"><section class="card p-5">
 {{if $p.Disabled}}<p class="mb-4"><span class="badge bad">Disabled: cannot open anything now</span></p>{{end}}
-{{if $p.Access.All}}<p class="notice warn">{{$p.Username}} has every role in {{$app.Name}}, as {{if $p.Access.AuthAdmin}}system admin{{else}}app admin{{end}}.{{if not .Admin}} Only a system admin can change that.{{end}} The other roles you tick count once that ends.</p>{{end}}
-<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
-<fieldset><legend class="label">Roles in {{$app.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">
-{{range $d.Roles}}{{template "option" (dict "Name" "role" "Value" .ID "Checked" ($d.Grant.Has .ID) "Label" (label .Name) "Hint" .Description)}}{{end}}
-{{if .Admin}}{{template "app-admin" (dict "Value" "1" "Checked" $d.Grant.Admin)}}{{end}}</div></fieldset>
-<div class="mt-5 flex flex-wrap gap-2"><button class="button">Save roles</button>{{if .Admin}}<a class="button quiet" href="/admin/users/{{$p.ID}}">All apps of {{$p.Username}}</a>{{end}}</div></form></section>
-{{if or (and .Admin $p.Access.Allowed (not $p.Access.AuthAdmin)) (not $p.Access.All)}}{{if $p.Access.Allowed}}<section class="card p-5"><h2 class="card-title">Remove access</h2><p class="hint mb-4">Takes away everything they have in {{$app.Name}}. The account and its other apps stay.</p>
-<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}<button class="button danger">Remove {{$p.Username}} from {{$app.Name}}</button></form></section>{{end}}{{end}}</div>
+{{with $p.Access.Global}}<p class="notice warn">{{$p.Username}} is a {{if eq . "guest"}}guest{{else}}super admin{{end}} in every app. {{if $.Admin}}Change that on the page of the user.{{else}}Only a super admin can change that.{{end}}</p>{{end}}
+{{if .Admin}}<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+<fieldset><legend class="label">Role in {{$app.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{template "role-choice" (dict "Name" "role" "Roles" appRoles "Value" $d.Role)}}</div></fieldset>
+<div class="mt-5 flex flex-wrap gap-2"><button class="button">Save role</button><a class="button quiet" href="/admin/users/{{$p.ID}}">All apps of {{$p.Username}}</a></div></form>
+{{else}}<p class="flex flex-wrap items-center gap-2 text-sm">{{template "roles-of" $p.Access}}<span class="text-muted">{{hint $p.Access.Main}}{{if eq $p.Access.InApp "app-admin"}} Only a super admin can change that.{{end}}</span></p>{{end}}</section>
+{{if and $p.Access.InApp (or .Admin (eq $p.Access.InApp "app-guest"))}}<section class="card p-5"><h2 class="card-title">Remove access</h2><p class="hint mb-4">Takes away their role in {{$app.Name}}. {{if $p.Access.Global}}They can still open it with their role for every app.{{else}}The account and its other apps stay.{{end}}</p>
+<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}<button class="button danger">Remove {{$p.Username}} from {{$app.Name}}</button></form></section>{{end}}</div>
 {{end}}

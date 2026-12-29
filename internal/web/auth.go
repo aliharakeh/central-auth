@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -283,11 +282,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 type appLink struct {
-	key       string
 	Name, URL string
 	Manage    string // where to manage its people, for those who may
 	Access    store.Access
-	Held      []store.Role // with their hints
 }
 
 func (s *Server) appLinks(userID int64) ([]appLink, error) {
@@ -297,7 +294,7 @@ func (s *Server) appLinks(userID int64) ([]appLink, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, appLink{key: a.Key, Name: a.Name, URL: s.cfg().AppURL(a) + "/", Access: access, Manage: peopleURL(a)})
+		out = append(out, appLink{Name: a.Name, URL: s.cfg().AppURL(a) + "/", Access: access, Manage: peopleURL(a)})
 	}
 	return out, nil
 }
@@ -310,17 +307,10 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request, sess *store.Sessio
 	}
 	var open []appLink
 	for _, l := range links {
-		if !l.Access.All() || !s.cfg().AdminAllowed(clientIP(r)) {
+		if !l.Access.Admin() || !s.cfg().AdminAllowed(clientIP(r)) {
 			l.Manage = ""
 		}
 		if l.Access.Allowed() {
-			roles, err := s.st.AppRoles(l.key)
-			if err != nil {
-				s.internal(w, r, err)
-				return
-			}
-			held := l.Access.Roles()
-			l.Held = slices.DeleteFunc(roles, func(role store.Role) bool { return !slices.Contains(held, role.Name) })
 			open = append(open, l)
 		}
 	}
@@ -557,7 +547,7 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Auth-User", sess.User.Username)
 	h.Set("X-Auth-App", app.Key)
-	h.Set("X-Auth-General-Roles", strings.Join(access.General, ","))
+	h.Set("X-Auth-General-Roles", access.Global)
 	h.Set("X-Auth-App-Roles", strings.Join(access.Roles(), ","))
 	w.WriteHeader(http.StatusOK)
 }

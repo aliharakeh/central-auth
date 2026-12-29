@@ -83,11 +83,11 @@ IP address and apps below paths.
 | `build.sh` | Builds the release binaries into `bin/` |
 | `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
 | `internal/password` | Hashing and password rules |
-| `internal/store` | Database schema, users, roles, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
+| `internal/store` | Database schema, users, the four roles and what they allow, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
 | `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
 | `internal/web/overview.go`, `access.go` | Overview with its charts, and people against apps |
-| `internal/web/people.go` | People and roles of one app, the only pages for app admins |
+| `internal/web/people.go` | The people of one app, the only pages for app admins |
 | `internal/web/give.go` | The dialogs that give access: "Add app" to a user, "Add people" to an app |
 | `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates` | Pages, without JavaScript. `layout.html` has the shared parts |
@@ -99,6 +99,7 @@ IP address and apps below paths.
 Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 
 - Any error must deny access.
+- There are four roles, listed in `store.Roles`. Do not add free ones. Everything that decides about access goes through `store.Access`.
 - Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt. What app admins may do goes into `peopleRoutes`, which checks the app in the address. Never widen it beyond that app.
@@ -114,6 +115,6 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 | 421 | The hostname is not in the config |
 | 403 "Request blocked" | A POST without a matching `Origin` header. With curl, add `-H "Origin: http://auth.localhost:9000"` |
 | 429 | Login delays. Wait, or use "Clear login delays" on the user's dashboard page |
-| 404 on `/admin` | Not a system admin, or outside `admin_allow_cidrs` |
+| 404 on `/admin` | Not a super admin, or outside `admin_allow_cidrs` |
 | Redirect to `/account` | A temporary password must be changed first |
 | Address already in use | Another copy is running. Find out whose it is before stopping it |

@@ -51,7 +51,7 @@ func setupApps(t *testing.T, authHost string, apps ...config.App) *env {
 	t.Cleanup(func() { st.Close() })
 	e := &env{t: t, st: st, now: time.Now()}
 	st.Now = func() time.Time { return e.now }
-	if err := st.Seed([]string{"one", "two"}); err != nil {
+	if err := st.Migrate([]string{"one", "two"}); err != nil {
 		t.Fatal(err)
 	}
 	if e.s, err = New(cfg, st); err != nil {
@@ -64,7 +64,11 @@ func setupApps(t *testing.T, authHost string, apps ...config.App) *env {
 func (e *env) user(name string, admin bool, roles ...string) *store.User {
 	e.t.Helper()
 	hash, _ := password.Hash(context.Background(), goodPassword)
-	id, err := e.st.CreateUser(name, hash, admin, time.Hour)
+	role := ""
+	if admin {
+		role = store.SuperAdmin
+	}
+	id, err := e.st.CreateUser(name, hash, role, time.Hour)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -74,49 +78,30 @@ func (e *env) user(name string, admin bool, roles ...string) *store.User {
 	return u
 }
 
-// grant replaces everything the user was given, written as "app:role" or
-// "app:*" for an app admin.
+// grant replaces the roles in single apps, written as "one:app-guest".
 func (e *env) grant(id int64, roles ...string) {
 	e.t.Helper()
-	all, _ := e.st.Roles()
-	byApp := map[string]*store.Grant{}
+	set := map[string]string{}
 	for _, a := range e.s.cfg().Apps {
-		byApp[a.Key] = &store.Grant{App: a.Key}
+		set[a.Key] = ""
 	}
 	for _, want := range roles {
-		app, name, _ := strings.Cut(want, ":")
-		g, found := byApp[app], name == "*"
-		if found {
-			g.Admin = true
-		}
-		for _, r := range all {
-			if g != nil && r.Name == name && (r.App == "" || r.App == app) {
-				g.RoleIDs, found = append(g.RoleIDs, r.ID), true
-			}
-		}
-		if !found {
-			e.t.Fatal("unknown role", want)
-		}
+		app, role, _ := strings.Cut(want, ":")
+		set[app] = role
 	}
-	var grants []store.Grant
-	for _, g := range byApp {
-		grants = append(grants, *g)
-	}
-	if err := e.st.SetGrants(id, grants); err != nil {
+	if err := e.st.SetAppRoles(id, set); err != nil {
 		e.t.Fatal(err)
 	}
 }
 
-func (e *env) roleID(app, name string) string {
+// roles are those of a user in one app.
+func (e *env) roles(u *store.User, app string) string {
 	e.t.Helper()
-	all, _ := e.st.Roles()
-	for _, r := range all {
-		if r.App == app && r.Name == name {
-			return strconv.FormatInt(r.ID, 10)
-		}
+	a, err := e.st.Access(u.ID, app)
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	e.t.Fatal("no role", app, name)
-	return ""
+	return strings.Join(a.Roles(), ",")
 }
 
 // browser keeps cookies per host and behaves like a browser behind NGINX.
@@ -236,10 +221,8 @@ func want(t *testing.T, what string, got, exp any) {
 
 func TestLoginOnceForAllApps(t *testing.T) {
 	e := setup(t)
-	if err := e.st.CreateRole("one", "auditor", ""); err != nil {
-		t.Fatal(err)
-	}
-	e.user("lina", false, "one:editor", "one:auditor", "two:manager")
+	u := e.user("lina", false, "one:app-admin", "two:app-guest")
+	e.st.SetRole(u.ID, store.Guest)
 	b := e.browser()
 	want(t, "anonymous", b.check("one", nil).StatusCode, 401)
 
@@ -258,15 +241,15 @@ func TestLoginOnceForAllApps(t *testing.T) {
 	v := b.check("one", nil)
 	want(t, "session", v.StatusCode, 200)
 	want(t, "user", v.Header.Get("X-Auth-User"), "lina")
-	want(t, "shared roles", v.Header.Get("X-Auth-General-Roles"), "editor")
-	want(t, "all roles in the app", v.Header.Get("X-Auth-App-Roles"), "editor,auditor")
+	want(t, "role in every app", v.Header.Get("X-Auth-General-Roles"), "guest")
+	want(t, "all roles in the app", v.Header.Get("X-Auth-App-Roles"), "guest,app-admin")
 
 	r = b.get(callback)
 	want(t, "code replay", r.StatusCode, 400)
 	want(t, "way back to the app", strings.Contains(r.body, `<a class="button" href="/">Open one</a>`), true)
 	_, at := b.open("two", "/x")
 	want(t, "second app without a form", at, "https://two.example.com/x")
-	want(t, "roles of second app", b.check("two", nil).Header.Get("X-Auth-App-Roles"), "manager")
+	want(t, "roles of second app", b.check("two", nil).Header.Get("X-Auth-App-Roles"), "guest,app-guest")
 
 	// A cookie stolen by one app is useless elsewhere.
 	thief := e.browser()
@@ -285,7 +268,7 @@ func TestAppsWithPaths(t *testing.T) {
 	const ip = "https://203.0.113.10"
 	e := setupApps(t, "203.0.113.10", config.App{Key: "one", Path: "/app1", Upstream: "http://127.0.0.1:81"},
 		config.App{Key: "two", Path: "/app2", Upstream: "http://127.0.0.1:82"})
-	e.user("lina", false, "one:editor")
+	e.user("lina", false, "one:app-guest")
 	b := e.browser()
 	check := func(app string, kv ...string) response {
 		h := map[string]string{"X-Auth-App": app, "X-Original-Method": "GET"}
@@ -315,7 +298,7 @@ func TestAppsWithPaths(t *testing.T) {
 	v := check("one")
 	want(t, "session", v.StatusCode, 200)
 	want(t, "user", v.Header.Get("X-Auth-User"), "lina")
-	want(t, "app roles", v.Header.Get("X-Auth-App-Roles"), "editor")
+	want(t, "app roles", v.Header.Get("X-Auth-App-Roles"), "app-guest")
 	want(t, "app without a role", check("two").StatusCode, 403)
 	want(t, "no access page", b.get(open("two", "/app2/").loc).StatusCode, 403)
 	want(t, "own form", check("one", "X-Original-Method", "POST", "Origin", ip).StatusCode, 200)
@@ -332,11 +315,11 @@ func TestAppsWithPaths(t *testing.T) {
 
 	// A temporary password must be changed before any app opens.
 	hash, _ := password.Hash(context.Background(), goodPassword)
-	id, err := e.st.CreateUser("newbie", hash, false, time.Hour)
+	id, err := e.st.CreateUser("newbie", hash, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.grant(id, "one:viewer")
+	e.grant(id, "one:app-guest")
 	want(t, "temporary login", b.post(ip+"/login", "username", "newbie", "password", goodPassword).loc, ip+"/account")
 	want(t, "temporary password", check("one").StatusCode, 401)
 	r = b.get(open("one", "/app1/").loc)
@@ -352,7 +335,7 @@ func TestAppsWithPaths(t *testing.T) {
 
 func TestStolenCodeNeedsSameBrowser(t *testing.T) {
 	e := setup(t)
-	e.user("sara", false, "one:viewer")
+	e.user("sara", false, "one:app-guest")
 	b, victim := e.browser(), e.browser()
 	b.login("sara", goodPassword)
 	r := b.send(e.s.Public(), "GET", "https://one.example.com/.auth/start", nil, map[string]string{"Sec-Fetch-Mode": "navigate"})
@@ -362,7 +345,7 @@ func TestStolenCodeNeedsSameBrowser(t *testing.T) {
 
 func TestRolesDecideAccessImmediately(t *testing.T) {
 	e := setup(t)
-	u := e.user("omar", false, "one:editor")
+	u := e.user("omar", false, "one:app-guest")
 	b := e.browser()
 	b.login("omar", goodPassword)
 	b.open("one", "/")
@@ -370,13 +353,18 @@ func TestRolesDecideAccessImmediately(t *testing.T) {
 	r, _ := b.open("two", "/")
 	want(t, "other app", r.StatusCode, 403)
 
-	want(t, "rule not met", b.check("one", map[string]string{"X-Auth-Require": "manager,admin"}).StatusCode, 403)
-	want(t, "rule met", b.check("one", map[string]string{"X-Auth-Require": "manager,editor"}).StatusCode, 200)
+	want(t, "rule not met", b.check("one", map[string]string{"X-Auth-Require": "app-admin,guest"}).StatusCode, 403)
+	want(t, "rule met", b.check("one", map[string]string{"X-Auth-Require": "app-admin,app-guest"}).StatusCode, 200)
 
-	e.grant(u.ID, "two:viewer")
+	e.grant(u.ID, "two:app-guest")
 	want(t, "role removed", b.check("one", nil).StatusCode, 403)
-	e.grant(u.ID, "one:viewer", "two:viewer")
-	want(t, "shared role", b.check("one", nil).StatusCode, 200)
+	e.st.SetRole(u.ID, store.Guest)
+	want(t, "guest in every app", b.check("one", nil).StatusCode, 200)
+	want(t, "guests are no admins", b.check("one", map[string]string{"X-Auth-Require": "app-admin"}).StatusCode, 403)
+	e.st.SetRole(u.ID, "")
+	want(t, "guest no longer", b.check("one", nil).StatusCode, 403)
+	e.grant(u.ID, "one:app-guest")
+	want(t, "app guest", b.check("one", nil).StatusCode, 200)
 	other := e.user("zoe", true)
 	if err := e.st.Disable(u.ID); err != nil {
 		t.Fatal(err)
@@ -389,7 +377,7 @@ func TestRolesDecideAccessImmediately(t *testing.T) {
 
 func TestAppsAreProtectedFromForgedRequests(t *testing.T) {
 	e := setup(t)
-	e.user("sara", false, "one:viewer")
+	e.user("sara", false, "one:app-guest")
 	b := e.browser()
 	b.login("sara", goodPassword)
 	b.open("one", "/")
@@ -472,21 +460,19 @@ func TestSessionChangesAtLogin(t *testing.T) {
 func TestDashboard(t *testing.T) {
 	e := setup(t)
 	e.user("boss", true)
-	if err := e.st.CreateRole("", "admin", ""); err != nil {
-		t.Fatal(err)
-	}
-	e.user("mallory", false, "one:admin") // a role that is only named "admin"
+	mallory := e.user("mallory", false, "one:app-guest")
+	e.st.SetRole(mallory.ID, store.Guest)
 	m := e.browser()
 	m.login("mallory", goodPassword)
 	for _, p := range []string{"/admin", "/admin/users", "/admin/users/1", "/admin/users/new", "/admin/access", "/admin/roles", "/admin/sessions", "/admin/apps", "/admin/apps/one/people", "/admin/audit"} {
 		want(t, "non-admin GET "+p, m.get(auth+p).StatusCode, 404)
 		want(t, "anonymous GET "+p, e.browser().get(auth+p).loc, auth+"/login")
 	}
-	want(t, "non-admin POST", m.post(auth+"/admin/users/2/grant-admin").StatusCode, 404)
+	want(t, "non-admin POST", m.post(auth+"/admin/users/2/role", "role", "super-admin").StatusCode, 404)
 
 	b := e.browser()
 	b.login("boss", goodPassword)
-	for _, p := range []string{"", "/users", "/users/1", "/users/1/delete", "/users/new", "/access", "/roles", "/roles/1", "/sessions", "/apps", "/apps/one/people", "/apps/one/people/1", "/apps/one/people/add", "/apps/one/roles", "/audit"} {
+	for _, p := range []string{"", "/users", "/users/1", "/users/1/delete", "/users/new", "/access", "/roles", "/sessions", "/apps", "/apps/one/people", "/apps/one/people/1", "/apps/one/people/add", "/audit"} {
 		want(t, "admin GET "+p, b.get(auth+"/admin"+p).StatusCode, 200)
 	}
 	r := b.post(auth+"/admin/users", "username", "newbie")
@@ -509,13 +495,14 @@ func TestDashboard(t *testing.T) {
 
 	// Changes ask for the password again after 10 minutes, keeping the form.
 	e.now = e.now.Add(11 * time.Minute)
-	r = b.post(auth+"/admin/roles", "app", "one", "name", "auditor")
-	if !strings.Contains(r.body, "Confirm it") || !strings.Contains(r.body, `value="auditor"`) {
+	save := auth + "/admin/users/3/roles"
+	r = b.post(save, "app", "one", "role.one", "app-guest")
+	if !strings.Contains(r.body, "Confirm it") || !strings.Contains(r.body, `name="role.one" value="app-guest"`) {
 		t.Error("no password prompt with the original form")
 	}
-	want(t, "wrong confirmation", b.post(auth+"/admin/roles", "app", "one", "name", "auditor", "_password", "no").StatusCode, 401)
-	want(t, "confirmed", b.post(auth+"/admin/roles", "app", "one", "name", "auditor", "_password", goodPassword).StatusCode, 303)
-	want(t, "not asked again", b.post(auth+"/admin/users/3/roles", "app", "one", "role", "one:1").StatusCode, 303)
+	want(t, "wrong confirmation", b.post(save, "app", "one", "role.one", "app-guest", "_password", "no").StatusCode, 401)
+	want(t, "confirmed", b.post(save, "app", "one", "role.one", "app-guest", "_password", goodPassword).StatusCode, 303)
+	want(t, "not asked again", b.post(save, "app", "one", "role.one", "app-admin").StatusCode, 303)
 
 	want(t, "reset", b.post(auth+"/admin/users/3/reset").StatusCode, 200)
 	want(t, "reset ends sessions", n.get(auth+"/").loc, auth+"/login")
@@ -529,7 +516,7 @@ func TestAddAppInDashboard(t *testing.T) {
 	const ip = "https://203.0.113.10"
 	e := setupApps(t, "203.0.113.10", config.App{Key: "fixed", Path: "/fixed", Upstream: "http://127.0.0.1:81"})
 	e.user("boss", true)
-	e.user("mallory", false, "fixed:manager")
+	e.user("mallory", false, "fixed:app-guest")
 	m := e.browser()
 	m.post(ip+"/login", "username", "mallory", "password", goodPassword)
 	want(t, "not an admin", m.post(ip+"/admin/apps", "name", "X", "key", "x", "path", "/x", "local", "8765").StatusCode, 404)
@@ -547,8 +534,9 @@ func TestAddAppInDashboard(t *testing.T) {
 		"path of the login":  {"local", "8765", "path", "/admin"},
 		"path in use":        {"local", "8765", "path", "/fixed"},
 		"key in use":         {"local", "8765", "key", "fixed"},
-		"injection in rule":  {"local", "8765", "rules", "/a{ manager"},
+		"injection in rule":  {"local", "8765", "rules", "/a{ app-admin"},
 		"rule without roles": {"local", "8765", "rules", "/a"},
+		"unknown role":       {"local", "8765", "rules", "/a manager"},
 	} {
 		r := b.post(ip+"/admin/apps", append(kv, "name", "Typed name")...)
 		want(t, name, r.StatusCode, 422)
@@ -567,15 +555,15 @@ func TestAddAppInDashboard(t *testing.T) {
 	want(t, "leads to", e.s.cfg().App("sales-reports").Upstream, "http://127.0.0.1:8770")
 
 	want(t, "added", b.post(ip+"/admin/apps", "name", "App 1", "key", "app1", "path", "app1", "local", "8765", "max_body_mb", "5",
-		"rules", "/settings manager, admin\r\n").loc, ip+"/admin/apps/app1?ok=app")
+		"rules", "/settings app-admin, guest\r\n").loc, ip+"/admin/apps/app1?ok=app")
 	a := e.s.cfg().App("app1")
 	want(t, "path", a.Path, "/app1")
-	want(t, "rule", strings.Join(a.Rules[0].Roles, "+"), "manager+admin")
+	want(t, "rule", strings.Join(a.Rules[0].Roles, "+"), "app-admin+guest")
 	r := b.get(ip + "/admin/apps/app1")
 	want(t, "NGINX must still be told", strings.Contains(r.body, "NGINX is being updated"), true)
 
-	// It works at once: roles exist, and the session check knows the app.
-	e.user("lina", false, "app1:viewer")
+	// It works at once.
+	e.user("lina", false, "app1:app-guest")
 	l := e.browser()
 	l.post(ip+"/login", "username", "lina", "password", goodPassword)
 	check := func() int {
@@ -608,133 +596,120 @@ func TestAddAppInDashboard(t *testing.T) {
 	want(t, "nothing saved before that", e.s.cfg().App("y") == nil, true)
 }
 
-// Roles belong to one app each, and system admins have all of them.
-func TestRolesPerApp(t *testing.T) {
+// Two roles count in every app, two in one app.
+func TestFourRoles(t *testing.T) {
 	e := setup(t)
-	e.user("boss", true)
-	u := e.user("lina", false)
+	boss, lina := e.user("boss", true), e.user("lina", false)
 	b, l := e.browser(), e.browser()
 	b.login("boss", goodPassword)
 	l.login("lina", goodPassword)
-
-	want(t, "own role of one app", b.post(auth+"/admin/roles", "app", "one", "name", "auditor").StatusCode, 303)
-	want(t, "same name again", b.post(auth+"/admin/roles", "app", "one", "name", "auditor").StatusCode, 409)
-	want(t, "name of a shared role", b.post(auth+"/admin/roles", "app", "one", "name", "editor").StatusCode, 409)
-	want(t, "shared role with the name of an app's role", b.post(auth+"/admin/roles", "app", "", "name", "auditor").StatusCode, 409)
-	want(t, "same name in another app", b.post(auth+"/admin/roles", "app", "two", "name", "auditor").StatusCode, 303)
-
-	save := auth + "/admin/users/" + strconv.FormatInt(u.ID, 10) + "/roles"
-	viewer, editor := e.roleID("", "viewer"), e.roleID("", "editor")
-	auditor1, auditor2 := e.roleID("one", "auditor"), e.roleID("two", "auditor")
-	// The last role belongs to app two, so it must not count in app one.
-	want(t, "saved", b.post(save, "app", "one", "app", "two", "role", "one:"+editor, "role", "one:"+auditor1,
-		"role", "two:"+viewer, "role", "one:"+auditor2).StatusCode, 303)
+	page := auth + "/admin/users/" + strconv.FormatInt(lina.ID, 10)
 	roles := func(b *browser, app string) string {
 		if r, at := b.open(app, "/"); at == "" {
 			return strconv.Itoa(r.StatusCode)
 		}
 		return b.check(app, nil).Header.Get("X-Auth-App-Roles")
 	}
-	want(t, "roles in one", roles(l, "one"), "editor,auditor")
-	want(t, "roles in two", roles(l, "two"), "viewer")
-	want(t, "editor in one is not editor in two", l.check("two", map[string]string{"X-Auth-Require": "editor"}).StatusCode, 403)
+	want(t, "no role", roles(l, "one"), "403")
+	want(t, "super admin", roles(b, "one")+" "+roles(b, "two"), "super-admin super-admin")
+	want(t, "super admin meets every rule", b.check("one", map[string]string{"X-Auth-Require": "app-admin"}).StatusCode, 200)
 
-	want(t, "form without app two", b.post(save, "app", "one", "role", "one:"+viewer).StatusCode, 303)
-	want(t, "one changed", roles(l, "one"), "viewer")
-	want(t, "two kept", roles(l, "two"), "viewer")
-	want(t, "all removed", b.post(save, "app", "one", "app", "two").StatusCode, 303)
+	want(t, "saved", b.post(page+"/roles", "app", "one", "app", "two", "role.one", "app-admin", "role.two", "app-guest").StatusCode, 303)
+	want(t, "each app its own", roles(l, "one")+" "+roles(l, "two"), "app-admin app-guest")
+	want(t, "form without app two", b.post(page+"/roles", "app", "one", "role.one", "app-guest", "role.two", "app-admin").StatusCode, 303)
+	want(t, "two kept", roles(l, "one")+" "+roles(l, "two"), "app-guest app-guest")
+	for _, bad := range []string{"guest", "super-admin", "viewer", "editor", "manager"} {
+		want(t, bad+" in one app", b.post(page+"/roles", "app", "one", "role.one", bad).StatusCode, 422)
+		want(t, bad+" for a person", b.post(auth+"/admin/apps/one/people/"+strconv.FormatInt(lina.ID, 10), "role", bad).StatusCode, 422)
+	}
+	want(t, "nothing changed", roles(l, "one"), "app-guest")
+	want(t, "all removed", b.post(page+"/roles", "app", "one", "app", "two").StatusCode, 303)
 	want(t, "no access left", l.check("one", nil).StatusCode, 403)
 
-	want(t, "system admin in one", roles(b, "one"), "editor,manager,viewer,auditor")
-	want(t, "system admin in two", roles(b, "two"), "editor,manager,viewer,auditor")
-	want(t, "system admin meets every rule", b.check("one", map[string]string{"X-Auth-Require": "whatever"}).StatusCode, 200)
+	want(t, "guest", b.post(page+"/role", "role", "guest").loc, page+"?ok=saved")
+	want(t, "in every app", roles(l, "one")+" "+roles(l, "two"), "guest guest")
+	want(t, "but not in the dashboard", l.get(auth+"/admin").StatusCode, 404)
+	want(t, "listed as guest", strings.Contains(b.get(auth+"/admin/users?show=guests").body, ">lina<"), true)
+	for _, bad := range []string{"app-admin", "app-guest", "editor"} {
+		want(t, bad+" in every app", b.post(page+"/role", "role", bad).StatusCode, 422)
+	}
+	want(t, "super admin", b.post(page+"/role", "role", "super-admin").StatusCode, 303)
+	want(t, "opens the dashboard", l.get(auth+"/admin").StatusCode, 200)
+	want(t, "taken away", b.post(page+"/role", "role", "").StatusCode, 303)
+	want(t, "closed again", l.get(auth+"/admin").StatusCode, 404)
+	want(t, "and no app", l.check("one", nil).StatusCode, 403)
+	want(t, "last super admin", b.post(auth+"/admin/users/"+strconv.FormatInt(boss.ID, 10)+"/role", "role", "guest").StatusCode, 409)
+
+	body := b.get(auth + "/admin/roles").body
+	for _, role := range store.Roles {
+		want(t, "explains "+role, strings.Contains(body, "<code>"+role+"</code>"), true)
+	}
+	want(t, "no other roles", b.post(auth+"/admin/roles", "app", "one", "name", "auditor").StatusCode, 404)
 }
 
 // An app admin manages one app and nothing else.
 func TestAppAdministrator(t *testing.T) {
 	e := setup(t)
 	boss := e.user("boss", true)
-	ada, lina := e.user("ada", false, "two:viewer"), e.user("lina", false, "two:editor")
-	other := e.user("zoe", false, "two:viewer")
+	ada, lina := e.user("ada", false, "two:app-guest"), e.user("lina", false, "two:app-guest")
+	other, eve := e.user("zoe", false, "two:app-guest"), e.user("eve", false, "one:app-admin")
 	b, a := e.browser(), e.browser()
 	b.login("boss", goodPassword)
 	a.login("ada", goodPassword)
 	id := func(u *store.User) string { return strconv.FormatInt(u.ID, 10) }
 	one := auth + "/admin/apps/one"
 	want(t, "before", a.get(one+"/people").StatusCode, 404)
-	want(t, "appointed", b.post(auth+"/admin/users/"+id(ada)+"/roles", "app", "one", "app_admin", "one").StatusCode, 303)
+	want(t, "appointed", b.post(auth+"/admin/users/"+id(ada)+"/roles", "app", "one", "role.one", "app-admin").StatusCode, 303)
 
 	a.open("one", "/")
-	want(t, "has every role", a.check("one", nil).Header.Get("X-Auth-App-Roles"), "editor,manager,viewer")
-	want(t, "meets every rule", a.check("one", map[string]string{"X-Auth-Require": "whatever"}).StatusCode, 200)
+	want(t, "role", a.check("one", nil).Header.Get("X-Auth-App-Roles"), "app-admin")
 	a.open("two", "/")
-	want(t, "not in the other app", a.check("two", nil).Header.Get("X-Auth-App-Roles"), "viewer")
+	want(t, "not in the other app", a.check("two", nil).Header.Get("X-Auth-App-Roles"), "app-guest")
 	want(t, "link on the home page", strings.Contains(a.get(auth+"/").body, `href="/admin/apps/one/people"`), true)
 	want(t, "none for the other app", strings.Contains(a.get(auth+"/").body, "/admin/apps/two"), false)
 
 	// Their own app.
 	want(t, "people", a.get(one+"/people").StatusCode, 200)
-	want(t, "new role", a.post(one+"/roles", "name", "auditor", "app", "two").StatusCode, 303)
-	auditor, viewer := e.roleID("one", "auditor"), e.roleID("", "viewer")
-	want(t, "unknown user", a.post(one+"/people", "username", "nobody", "role", viewer).StatusCode, 404)
-	want(t, "without a role", a.post(one+"/people", "username", "lina").StatusCode, 422)
+	want(t, "unknown user", a.post(one+"/people", "username", "nobody").StatusCode, 404)
 	want(t, "stranger's page", a.get(one+"/people/"+id(lina)).StatusCode, 404)
-	want(t, "stranger's roles", a.post(one+"/people/"+id(lina), "role", viewer).StatusCode, 404)
-	want(t, "let in", a.post(one+"/people", "username", "Lina", "role", viewer).StatusCode, 303)
-	want(t, "let in again adds", a.post(one+"/people", "username", "lina", "role", auditor).StatusCode, 303)
-	want(t, "listed", regexp.MustCompile(`>Viewer</span>\s*<span class="badge">Auditor<`).MatchString(a.get(one+"/people").body), true)
-	want(t, "others are not", strings.Contains(a.get(one+"/people").body+a.get(one+"/people/add").body+a.get(one+"/roles").body, "zoe"), false)
-	l := e.browser()
-	l.login("lina", goodPassword)
-	l.open("one", "/")
-	want(t, "new roles", l.check("one", nil).Header.Get("X-Auth-App-Roles"), "viewer,auditor")
-	want(t, "changed", a.post(one+"/people/"+id(lina), "role", auditor).StatusCode, 303)
-	want(t, "at once", l.check("one", nil).Header.Get("X-Auth-App-Roles"), "auditor")
-	l.open("two", "/")
-	want(t, "other app untouched", l.check("two", nil).Header.Get("X-Auth-App-Roles"), "editor")
+	want(t, "stranger's roles", a.post(one+"/people/"+id(lina), "role", "app-guest").StatusCode, 404)
+	want(t, "let in", a.post(one+"/people", "username", "Lina").StatusCode, 303)
+	want(t, "listed", strings.Contains(a.get(one+"/people").body, ">lina<"), true)
+	want(t, "others are not", strings.Contains(a.get(one+"/people").body+a.get(one+"/people/add").body, "zoe"), false)
+	want(t, "page of a guest", strings.Contains(a.get(one+"/people/"+id(lina)).body, "Remove lina from one"), true)
+	want(t, "is guest in both", e.roles(lina, "one")+" "+e.roles(lina, "two"), "app-guest app-guest")
 
-	// The hint of a shared role, for their app only.
-	want(t, "new hint", a.post(one+"/roles/"+viewer+"/describe", "description", "Can ask <b>questions").StatusCode, 303)
-	want(t, "their people see it", strings.Contains(a.get(one+"/people/add").body, "Can ask &lt;b&gt;questions"), true)
-	want(t, "the other app does not", strings.Contains(b.get(auth+"/admin/apps/two/people/add").body, "Can ask"), false)
-	r := a.get(one + "/roles/" + viewer)
-	want(t, "holders in other apps stay private", r.StatusCode == 200 && !strings.Contains(r.body, "zoe") && !strings.Contains(r.body, "/delete"), true)
-	want(t, "readable name", a.post(one+"/roles", "name", "Report reader", "description", "Can read").StatusCode, 303)
-	want(t, "what the app receives", e.roleID("one", "report-reader") != "", true)
-	a.post(one+"/people/"+id(lina), "role", auditor, "role", e.roleID("one", "report-reader"))
-	home := l.get(auth + "/").body
-	want(t, "own roles explained", strings.Contains(home, "Report reader") && strings.Contains(home, "Can read"), true)
-	a.post(one+"/people/"+id(lina), "role", auditor)
+	// They appoint and dismiss nobody, also not each other.
+	want(t, "appoint", a.post(one+"/people/"+id(lina), "role", "app-admin").StatusCode, 422)
+	want(t, "appoint while adding", a.post(one+"/people", "username", "lina", "role", "app-admin").StatusCode, 422)
+	want(t, "make guest of every app", a.post(one+"/people/"+id(lina), "role", "guest").StatusCode, 422)
+	a.post(one+"/people/"+id(lina), "role", "app-guest", "app", "two", "role.two", "app-admin")
+	want(t, "still guest in both", e.roles(lina, "one")+" "+e.roles(lina, "two"), "app-guest app-guest")
+	want(t, "dismiss", a.post(one+"/people/"+id(eve)).StatusCode, 422)
+	want(t, "demote", a.post(one+"/people/"+id(eve), "role", "app-guest").StatusCode, 422)
+	want(t, "demote by adding", a.post(one+"/people", "username", "eve").StatusCode, 303)
+	want(t, "no button for it", strings.Contains(a.get(one+"/people/"+id(eve)).body, "Remove eve"), false)
+	want(t, "still app admin", e.roles(eve, "one"), "app-admin")
 
 	// Everything else is closed, also through their own app's address.
-	want(t, "their role", b.post(auth+"/admin/roles", "app", "two", "name", "secret").StatusCode, 303)
-	secret := e.roleID("two", "secret")
-	a.post(one+"/people/"+id(lina), "role", auditor, "role", secret)
-	want(t, "role of another app is not given", l.check("one", nil).Header.Get("X-Auth-App-Roles"), "auditor")
-	a.post(one+"/people/"+id(lina), "role", auditor, "app_admin", "one", "app", "two", "role", "two:"+viewer)
-	g, _ := e.st.Grant(lina.ID, "one")
-	want(t, "cannot appoint administrators", g.Admin, false)
-	for _, p := range []string{"", "/access", "/users", "/users/new", "/users/" + id(lina), "/roles", "/roles/" + auditor, "/sessions", "/apps", "/apps/new", "/apps/one",
-		"/audit", "/apps/two/people", "/apps/two/people/" + id(lina), "/apps/two/people/add", "/apps/two/roles", "/apps/two/roles/" + secret, "/apps/one/roles/" + secret,
-		"/apps/one/people/" + id(other), "/apps/nope/people"} {
+	for _, p := range []string{"", "/access", "/users", "/users/new", "/users/" + id(lina), "/roles", "/sessions", "/apps", "/apps/new", "/apps/one",
+		"/audit", "/apps/two/people", "/apps/two/people/" + id(lina), "/apps/two/people/add", "/apps/one/people/" + id(other), "/apps/nope/people"} {
 		want(t, "GET /admin"+p, a.get(auth+"/admin"+p).StatusCode, 404)
 	}
-	for _, p := range []string{"/users", "/users/" + id(ada) + "/grant-admin", "/users/" + id(ada) + "/roles", "/users/" + id(lina) + "/reset",
-		"/users/" + id(lina) + "/disable", "/roles", "/roles/" + auditor + "/delete", "/sessions/end-all", "/apps", "/apps/one", "/apps/one/delete",
-		"/apply", "/apps/two/people", "/apps/two/people/" + id(lina), "/apps/two/roles", "/apps/two/roles/" + secret + "/delete",
-		"/apps/one/roles/" + secret + "/delete", "/apps/one/roles/" + viewer + "/delete"} {
-		want(t, "POST /admin"+p, a.post(auth+"/admin"+p, "username", "lina", "role", viewer, "app", "two", "app_admin", "two", "name", "x").StatusCode, 404)
+	for _, p := range []string{"/users", "/users/" + id(ada) + "/role", "/users/" + id(ada) + "/roles", "/users/" + id(lina) + "/reset",
+		"/users/" + id(lina) + "/disable", "/sessions/end-all", "/apps", "/apps/one", "/apps/one/delete",
+		"/apply", "/apps/two/people", "/apps/two/people/" + id(lina)} {
+		want(t, "POST /admin"+p, a.post(auth+"/admin"+p, "username", "lina", "role", "super-admin", "app", "two", "role.two", "app-admin", "name", "x").StatusCode, 404)
 	}
-	want(t, "boss still system admin", func() bool { u, _ := e.st.UserByID(boss.ID); return u.AuthAdmin }(), true)
-	want(t, "other origin", a.send(e.s.Public(), "POST", one+"/roles", url.Values{"name": {"x"}}, map[string]string{"Origin": "https://one.example.com"}).StatusCode, 403)
+	want(t, "boss still super admin", func() bool { u, _ := e.st.UserByID(boss.ID); return u.SuperAdmin() }(), true)
+	want(t, "other origin", a.send(e.s.Public(), "POST", one+"/people", url.Values{"username": {"zoe"}}, map[string]string{"Origin": "https://one.example.com"}).StatusCode, 403)
 
 	want(t, "removed", a.post(one+"/people/"+id(lina)).StatusCode, 303)
-	want(t, "closed", l.check("one", nil).StatusCode, 403)
-	want(t, "role deleted", a.post(one+"/roles/"+auditor+"/delete").StatusCode, 303)
+	want(t, "closed", e.roles(lina, "one"), "")
 
 	e.now = e.now.Add(11 * time.Minute)
-	want(t, "asks for the password", strings.Contains(a.post(one+"/roles", "name", "late").body, "Confirm it"), true)
-	want(t, "after it", a.post(one+"/roles", "name", "late", "_password", goodPassword).loc, one+"/roles?ok=created")
+	want(t, "asks for the password", strings.Contains(a.post(one+"/people", "username", "lina").body, "Confirm it"), true)
+	want(t, "after it", a.post(one+"/people", "username", "lina", "_password", goodPassword).loc, one+"/people?ok=saved")
 
 	want(t, "dismissed", b.post(auth+"/admin/users/"+id(ada)+"/roles", "app", "one", "_password", goodPassword).StatusCode, 303)
 	want(t, "closed to them at once", a.get(one+"/people").StatusCode, 404)
@@ -744,14 +719,14 @@ func TestAppAdministrator(t *testing.T) {
 func TestExpiredTemporaryPassword(t *testing.T) {
 	e := setup(t)
 	hash, _ := password.Hash(context.Background(), goodPassword)
-	e.st.CreateUser("late", hash, false, 24*time.Hour)
+	e.st.CreateUser("late", hash, "", 24*time.Hour)
 	e.now = e.now.Add(25 * time.Hour)
 	want(t, "expired", e.browser().login("late", goodPassword).StatusCode, 401)
 }
 
 func TestFailsClosed(t *testing.T) {
 	e := setup(t)
-	e.user("sara", false, "one:viewer")
+	e.user("sara", false, "one:app-guest")
 	b := e.browser()
 	b.login("sara", goodPassword)
 	b.open("one", "/")

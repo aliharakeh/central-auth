@@ -20,8 +20,8 @@ use `central-auth-connect-app`.
 
 | Command | Effect |
 |---|---|
-| `central-auth admin create NAME` | Creates a system admin and prints a temporary password |
-| `central-auth admin recover NAME` | Re-enables the account, makes it system admin, resets the password and ends its sessions |
+| `central-auth admin create NAME` | Creates a super admin and prints a temporary password |
+| `central-auth admin recover NAME` | Re-enables the account, makes it super admin, resets the password and ends its sessions |
 | `central-auth nginx render DIR` | Writes the two NGINX files. Does not touch NGINX |
 | `central-auth apply` | As root: writes the NGINX files, tests them and reloads NGINX. If NGINX refuses, it puts the old files back |
 | `central-auth backup FILE` | Copies the database safely while the service runs, and the dashboard's apps to `FILE.apps.json`. Refuses to overwrite |
@@ -40,7 +40,7 @@ them at once. NGINX learns of them through `central-auth-apply.path`, which star
 `central-auth apply` as root. The result is on the Apps page and in
 `/var/lib/central-auth-apply/status.json`. Apps in `config.json` still work, but can only be
 changed there. To move one into the dashboard, delete its entry, apply, and add it
-again with the same key. Its roles stay.
+again with the same key. The roles in it stay.
 
 ## Apply a config change
 
@@ -72,11 +72,15 @@ the IP address to a domain" in `docs/install.md`. Everyone has to sign in again.
 4. Run `sudo central-auth apply`, then `doctor`.
 5. If `/etc/systemd/system/central-auth-apply.path` does not exist, install the two units from "Let the dashboard add apps" in `docs/install.md`.
 
-Versions before roles were given per app are converted when the service starts:
-everyone keeps the access they had to the apps that exist at that moment. A shared role is
-then held in each of those apps, but not in apps added later. The `viewer`, `editor` and `manager`
-that every app had for itself become the shared ones. System admins now have every role in every
-app. Going back to the old version means restoring the backup.
+Versions with roles of any name (`viewer`, `editor`, `manager` and your own) are converted when
+the service starts. There are only four roles now: super admin, guest, app admin and app guest.
+System admins become super admins, app admins stay, and everyone else who could open an app becomes
+its app guest. Nobody becomes guest of every app by themselves. The old roles and hints are deleted, so
+going back to the old version means restoring the backup.
+
+Then replace old names in path rules, in `config.json` and on each app's "Settings". A rule that still
+names an old role is open to admins only. Apps must check the new names too. Upgrade this service
+before the apps.
 
 Compare `central-auth print service` with the installed systemd unit, because it can change between versions.
 
@@ -95,7 +99,7 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | Every app shows 500 | Service stopped, or NGINX cannot open the sockets. `www-data` must be in the `central-auth` group, and NGINX restarted afterwards |
 | An app added in the dashboard gives "Page not found" | NGINX does not know it yet. `systemctl status central-auth-apply.path`, `sudo journalctl -u central-auth-apply -n 20`, or run `sudo central-auth apply` |
 | 502 after login | The app itself is not running on its `upstream` port. If it runs on another machine, its tunnel service is down: `systemctl status KEY-tunnel` |
-| "No access" after login | The user has no role in that app. A role in another app does not count |
+| "No access" after login | The user is neither guest nor super admin, and has no role in that app. A role in another app does not count |
 | 403 on some pages | A path rule, or a request from another origin |
 | "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |
 | No answer at all, or "empty reply" | The address in the browser is not `auth_host` or an app's `host` |
@@ -103,7 +107,7 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | An app below a path has no styles, or its links lead to "Page not found" | The app does not know its path. See "Apps below a path" in the `central-auth-connect-app` skill |
 | 421 | Hostname missing from the config, or the service was not restarted |
 | 429 | Login delays or NGINX limits. An admin can clear a user's delays |
-| 404 on `/admin` | Not a system admin. App admins only have "People and roles" of their app, linked on the start page |
+| 404 on `/admin` | Not a super admin. App admins only have "People" of their app, linked on the start page |
 | 403 on `/admin` | Outside `admin_allow_cidrs` |
 | "attempt to write a readonly database" | Files owned by root. Restore ownership of `/var/lib/central-auth` to `central-auth` |
 | NGINX: "Address family not supported" | The server has no IPv6. Set `"disable_ipv6": true` and apply. Also remove the packaged default site |

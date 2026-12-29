@@ -45,17 +45,11 @@ func (l *live) must(err error) {
 	}
 }
 
-// viewer lets a user into the apps.
-func (l *live) viewer(userID int64, apps ...string) {
+// guest lets a user into the apps.
+func (l *live) guest(userID int64, apps ...string) {
 	l.t.Helper()
-	roles, err := l.st.Roles()
-	l.must(err)
-	for _, r := range roles {
-		if r.App == "" && r.Name == "viewer" {
-			for _, app := range apps {
-				l.must(l.st.SetRoles(userID, app, []int64{r.ID}))
-			}
-		}
+	for _, app := range apps {
+		l.must(l.st.SetAppRoles(userID, map[string]string{app: store.AppGuest}))
 	}
 }
 
@@ -150,13 +144,12 @@ func start(t *testing.T, authHost string, apps func(upstream string) []config.Ap
 	must(err)
 	t.Cleanup(func() { st.Close() })
 	l.st = st
-	must(st.Seed([]string{"one", "two", "three", "four", "own"}))
 	hash, err := password.Hash(context.Background(), "violet tractor lemon sky")
 	must(err)
-	id, err := st.CreateUser("lina", hash, false, time.Hour)
+	id, err := st.CreateUser("lina", hash, "", time.Hour)
 	must(err)
 	must(st.SetPassword(id, hash, 0))
-	l.viewer(id, "one", "two")
+	l.guest(id, "one", "two")
 	u, err := st.UserByID(id)
 	must(err)
 	central, err := st.CreateSession(u, "127.0.0.1", "test")
@@ -230,7 +223,7 @@ func TestLive(t *testing.T) {
 	l := start(t, "auth.example.com", func(upstream string) []config.App {
 		return []config.App{
 			{Key: "one", Host: "one.example.com", Upstream: upstream, UpstreamHost: "127.0.0.1",
-				Rules: []config.Rule{{Path: "/settings", Roles: []string{"manager"}}}},
+				Rules: []config.Rule{{Path: "/settings", Roles: []string{"app-admin"}}}},
 			{Key: "two", Host: "two.example.com", Upstream: upstream, PassCookies: true}}
 	})
 	st, send, one, two := l.st, l.send, l.cookie("one"), l.cookie("two")
@@ -238,8 +231,8 @@ func TestLive(t *testing.T) {
 		{"no session", "one.example.com/", nil, 401, ""},
 		{"no session, browser", "one.example.com/", []string{"Accept", "text/html"}, 303, ""},
 		{"forged header without session", "one.example.com/", []string{"X-Auth-User", "admin"}, 401, ""},
-		{"session, forged headers", "one.example.com/", []string{"Cookie", one + "; a=1", "X-Auth-User", "admin", "X-Auth-App-Roles", "manager"},
-			200, "user=lina roles=viewer cookie= upgrade=;"},
+		{"session, forged headers", "one.example.com/", []string{"Cookie", one + "; a=1", "X-Auth-User", "admin", "X-Auth-App-Roles", "app-admin"},
+			200, "user=lina roles=app-guest cookie= upgrade=;"},
 		{"session of another app", "two.example.com/", []string{"Cookie", one}, 401, ""},
 		{"path rule", "one.example.com/settings/x", []string{"Cookie", one}, 403, ""},
 		{"path rule, encoded", "one.example.com//%73ettings", []string{"Cookie", one}, 403, ""},
@@ -274,7 +267,7 @@ func TestLiveIP(t *testing.T) {
 	const ip = "203.0.113.10"
 	l := start(t, ip, func(upstream string) []config.App {
 		return []config.App{
-			{Key: "one", Path: "/one", Upstream: upstream, Rules: []config.Rule{{Path: "/settings", Roles: []string{"manager"}}}},
+			{Key: "one", Path: "/one", Upstream: upstream, Rules: []config.Rule{{Path: "/settings", Roles: []string{"app-admin"}}}},
 			{Key: "two", Path: "/two", Upstream: upstream, UpstreamHost: "localhost", PassCookies: true, KeepPath: true},
 			{Key: "three", Path: "/three", Upstream: upstream},
 			{Key: "four", Path: "/four", Upstream: upstream, PassCookies: true},
@@ -282,7 +275,7 @@ func TestLiveIP(t *testing.T) {
 	})
 	u, err := l.st.UserByName("lina")
 	l.must(err)
-	l.viewer(u.ID, "one", "two", "four")
+	l.guest(u.ID, "one", "two", "four")
 	in := "__Host-ca_session=" + l.token
 	html := []string{"Accept", "text/html"}
 
@@ -292,7 +285,7 @@ func TestLiveIP(t *testing.T) {
 		{"no session, rule", ip + "/one/settings", nil, 401, "sign-in required"},
 		{"forged header without session", ip + "/one/", []string{"X-Auth-User", "admin"}, 401, ""},
 		{"stripped path", ip + "/one/a/b?c=d", []string{"Cookie", in, "X-Auth-User", "admin", "X-Forwarded-Prefix", "/x"},
-			200, "path=/a/b prefix=/one user=lina roles=viewer cookie= upgrade=;"},
+			200, "path=/a/b prefix=/one user=lina roles=app-guest cookie= upgrade=;"},
 		{"kept path", ip + "/two/a", []string{"Cookie", in}, 200, "path=/two/a prefix= user=lina"},
 		{"kept path, no slash", ip + "/two", []string{"Cookie", in}, 200, "path=/two prefix="},
 		{"no role in this app", ip + "/three/", []string{"Cookie", in}, 403, ""},

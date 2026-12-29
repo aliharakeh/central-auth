@@ -14,14 +14,14 @@ p.add_argument("--app", required=True, help="address of the app, such as http://
 p.add_argument("--port", type=int, default=9200)
 p.add_argument("--key", default="dev", help="the app's key")
 p.add_argument("--user", default="test")
-p.add_argument("--app-roles", default="", help="comma-separated roles of this app only, such as librarian")
-p.add_argument("--general-roles", default="", help="comma-separated, such as editor")
+p.add_argument("--role", action="append", choices=["super-admin", "guest", "app-admin", "app-guest"],
+               help="role of the pretend user, app-guest if not given. Repeat it for a second one")
 args = p.parse_args()
 target = urllib.parse.urlsplit(args.app)
-# Like central-auth, the app roles header also has the shared roles.
-identity = {"X-Auth-User": args.user, "X-Auth-App": args.key,
-            "X-Auth-App-Roles": ",".join(filter(None, [args.general_roles, args.app_roles])),
-            "X-Auth-General-Roles": args.general_roles}
+# Like central-auth, the app roles header also has the role for every app.
+roles = args.role or ["app-guest"]
+identity = {"X-Auth-User": args.user, "X-Auth-App": args.key, "X-Auth-App-Roles": ",".join(roles),
+            "X-Auth-General-Roles": ",".join(r for r in roles if r in ("super-admin", "guest"))}
 # Set here or by the connection itself, so not copied.
 SKIP = {"connection", "keep-alive", "transfer-encoding", "upgrade", "x-auth-require"} | {k.lower() for k in identity}
 

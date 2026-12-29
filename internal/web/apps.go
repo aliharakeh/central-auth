@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -135,7 +136,13 @@ func (f appForm) app() (config.App, error) {
 	for line := range strings.Lines(f.Rules) {
 		if line = strings.TrimSpace(line); line != "" {
 			path, roles, _ := strings.Cut(line, " ")
-			a.Rules = append(a.Rules, config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })})
+			rule := config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })}
+			for _, role := range rule.Roles {
+				if !slices.Contains(store.Roles, role) {
+					errs = append(errs, fmt.Errorf("rules: there is no role %q, only %s", role, strings.Join(store.Roles, ", ")))
+				}
+			}
+			a.Rules = append(a.Rules, rule)
 		}
 	}
 	return a, errors.Join(errs...)
@@ -185,13 +192,6 @@ func (s *Server) saveApps(apps []config.App) (invalid, err error) {
 	next, invalid := s.cfg().WithManaged(apps)
 	if invalid != nil {
 		return invalid, nil
-	}
-	var keys []string
-	for _, a := range next.Apps {
-		keys = append(keys, a.Key)
-	}
-	if err := s.st.Seed(keys); err != nil {
-		return nil, err
 	}
 	if err := next.SaveManaged(); err != nil {
 		return nil, err

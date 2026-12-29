@@ -1,18 +1,16 @@
 package web
 
 import (
+	"cmp"
 	"errors"
-	"fmt"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 
 	"central-auth/internal/config"
 	"central-auth/internal/store"
 )
 
-// These pages manage the people and the roles of one app. They are the only
+// These pages manage the people of one app. They are the only
 // ones under /admin that an app admin can open, so everything here
 // must stay within the app named in the address.
 
@@ -28,15 +26,11 @@ func (s *Server) peopleRoutes(mux *http.ServeMux) {
 	post("people", s.addPerson)
 	get("people/{id}", s.withPerson(s.person))
 	post("people/{id}", s.withPerson(s.savePerson))
-	get("roles", s.appRoles)
-	post("roles", s.createAppRole)
-	get("roles/{id}", s.appRole)
-	post("roles/{id}/{action}", s.appRoleAction)
 }
 
 type appHandler func(http.ResponseWriter, *http.Request, *store.Session, config.App)
 
-// appAdmin admits system admins and the administrators of the app in the
+// appAdmin admits super admins and the administrators of the app in the
 // address, from allowed networks. Others get a 404.
 func (s *Server) appAdmin(h appHandler) handler {
 	return func(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -48,7 +42,7 @@ func (s *Server) appAdmin(h appHandler) handler {
 				s.internal(w, r, err)
 				return
 			}
-			allowed = access.All()
+			allowed = access.Admin()
 		}
 		if !allowed {
 			s.audit(r, sess.User.Username, "admin_denied", "", "")
@@ -60,18 +54,6 @@ func (s *Server) appAdmin(h appHandler) handler {
 }
 
 func peopleURL(app config.App) string { return "/admin/apps/" + app.Key + "/people" }
-
-// picked returns the ticked roles among those that can be given.
-func picked(can []store.Role, ticked []string) (ids []int64, names []string) {
-	for _, role := range can {
-		if slices.Contains(ticked, strconv.FormatInt(role.ID, 10)) {
-			ids, names = append(ids, role.ID), append(names, role.Name)
-		}
-	}
-	return ids, names
-}
-
-func rolesURL(app config.App) string { return "/admin/apps/" + app.Key + "/roles" }
 
 type person struct {
 	store.User
@@ -90,11 +72,10 @@ func (s *Server) people(w http.ResponseWriter, r *http.Request, sess *store.Sess
 
 func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, app config.App, m *modal) {
 	d, err := s.directory()
-	roles, err2 := s.st.AppRoles(app.Key)
 	q := store.NormalizeUsername(r.FormValue("q"))
-	roleID, _ := strconv.ParseInt(r.FormValue("role"), 10, 64)
+	role := r.FormValue("role")
 	if m != nil { // these belong to the dialog
-		q, roleID = "", 0
+		q, role = "", ""
 	}
 	var rows []personRow
 	total := 0
@@ -104,41 +85,27 @@ func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request, sess *store.
 			continue
 		}
 		total++
-		if strings.Contains(u.Username, q) && (roleID == 0 || d.holds(u, roleID, app.Key)) {
+		if strings.Contains(u.Username, q) && (role == "" || d.holds(u, role, app.Key)) {
 			rows = append(rows, personRow{u, c})
 		}
 	}
 	rows, pages := paginate(r, rows, pageSize)
 	s.modalPage(w, r, sess, status, "admin_people", app.Name, "apps", map[string]any{"App": app, "People": rows, "Total": total,
-		"Pages": pages, "Roles": roles, "Query": q, "RoleID": roleID}, m, errors.Join(err, err2))
+		"Pages": pages, "Roles": store.Roles, "Query": q, "Role": role}, m, err)
 }
 
-// appRoles lists the roles that can be given in the app, with how many
-// people have each of them there.
-func (s *Server) appRoles(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	d, err := s.directory()
-	roles, err2 := s.st.AppRoles(app.Key)
-	for i := range roles {
-		for _, u := range d.users {
-			if d.grants[u.ID][app.Key].Has(roles[i].ID) {
-				roles[i].Holders++
-			}
-		}
-	}
-	s.adminPage(w, r, sess, "admin_app_roles", app.Name, "apps", map[string]any{"App": app, "Roles": roles}, errors.Join(err, err2))
+// mayGive reports whether the person who is signed in may give the role. App
+// admins let guests in, and only super admins appoint app admins.
+func mayGive(sess *store.Session, role string) bool {
+	return role == store.AppGuest || role == store.AppAdmin && sess.User.SuperAdmin()
 }
 
-// addPerson lets existing users into the app. Roles they have there stay.
+// addPerson lets existing users into the app.
 func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	can, err := s.st.AppRoles(app.Key)
-	if err != nil {
-		s.internal(w, r, err)
+	role := cmp.Or(r.PostFormValue("role"), store.AppGuest)
+	if !mayGive(sess, role) {
+		s.problem(w, r, sess, store.ErrInvalid)
 		return
-	}
-	ids, names := picked(can, r.PostForm["role"])
-	grant := store.Grant{App: app.Key, RoleIDs: ids, Admin: sess.User.AuthAdmin && r.PostForm.Has("app_admin")}
-	if grant.Admin { // only system admins can appoint them
-		names = append(names, "(app admin)")
 	}
 	// Look up every name first, so that a mistyped one changes nothing.
 	var users []*store.User
@@ -146,7 +113,7 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 	for _, name := range strings.FieldsFunc(strings.Join(r.PostForm["username"], " "), split) {
 		u, err := s.st.UserByName(name)
 		if errors.Is(err, store.ErrNotFound) {
-			s.addPeopleDialog(w, r, sess, http.StatusNotFound, app, "There is no user with exactly the name "+name+", so nobody was added. A system admin creates new accounts.")
+			s.addPeopleDialog(w, r, sess, http.StatusNotFound, app, "There is no user with exactly the name "+name+", so nobody was added. A super admin creates new accounts.")
 			return
 		} else if err != nil {
 			s.internal(w, r, err)
@@ -158,12 +125,8 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 		s.addPeopleDialog(w, r, sess, http.StatusUnprocessableEntity, app, "Choose at least one person.")
 		return
 	}
-	if len(names) == 0 {
-		s.addPeopleDialog(w, r, sess, http.StatusUnprocessableEntity, app, noRole)
-		return
-	}
 	for _, u := range users {
-		if err := s.give(r, sess, u, grant, names); err != nil {
+		if err := s.give(r, sess, u, app.Key, role); err != nil {
 			s.problem(w, r, sess, err)
 			return
 		}
@@ -174,7 +137,7 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 type personHandler func(http.ResponseWriter, *http.Request, *store.Session, config.App, person)
 
 // withPerson finds only people who can open the app, so that an app
-// administrator cannot look up other accounts. System admins find everyone.
+// administrator cannot look up other accounts. Super admins find everyone.
 func (s *Server) withPerson(h personHandler) appHandler {
 	return func(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
 		u, err := s.st.UserByID(pathID(r))
@@ -182,7 +145,7 @@ func (s *Server) withPerson(h personHandler) appHandler {
 		if err == nil {
 			access, err = s.st.Access(u.ID, app.Key)
 		}
-		if err == nil && !access.Allowed() && !sess.User.AuthAdmin {
+		if err == nil && !access.Allowed() && !sess.User.SuperAdmin() {
 			err = store.ErrNotFound
 		}
 		if err != nil {
@@ -194,72 +157,22 @@ func (s *Server) withPerson(h personHandler) appHandler {
 }
 
 func (s *Server) person(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App, p person) {
-	can, err := s.st.AppRoles(app.Key)
-	g, err2 := s.st.Grant(p.ID, app.Key)
 	s.adminPage(w, r, sess, "admin_person", p.Username+" in "+app.Name, "apps",
-		map[string]any{"App": app, "P": p, "Roles": can, "Grant": g, "Back": peopleURL(app), "Next": r.FormValue("next")}, errors.Join(err, err2))
+		map[string]any{"App": app, "P": p, "Role": cmp.Or(p.Access.InApp, store.AppGuest), "Back": peopleURL(app), "Next": r.FormValue("next")}, nil)
 }
 
+// savePerson changes the role in this app. Without one, it is taken away.
 func (s *Server) savePerson(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App, p person) {
-	can, err := s.st.AppRoles(app.Key)
-	ids, names := picked(can, r.PostForm["role"])
-	if err == nil && sess.User.AuthAdmin { // only they can appoint app admins
-		g := store.Grant{App: app.Key, RoleIDs: ids, Admin: r.PostForm.Has("app_admin")}
-		if g.Admin {
-			names = append(names, "(app admin)")
-		}
-		err = s.st.SetGrants(p.ID, []store.Grant{g})
-	} else if err == nil {
-		err = s.st.SetRoles(p.ID, app.Key, ids)
+	role := r.PostFormValue("role")
+	// An app admin can neither appoint nor dismiss another one.
+	if role != "" && !mayGive(sess, role) || p.Access.InApp == store.AppAdmin && !sess.User.SuperAdmin() {
+		s.problem(w, r, sess, store.ErrInvalid)
+		return
 	}
-	if err != nil {
+	if err := s.st.SetAppRoles(p.ID, map[string]string{app.Key: role}); err != nil {
 		s.problem(w, r, sess, err)
 		return
 	}
-	s.audit(r, sess.User.Username, "roles_changed", p.Username, app.Key+" now: "+orNone(names))
+	s.audit(r, sess.User.Username, "roles_changed", p.Username, app.Key+" now: "+cmp.Or(role, "none"))
 	redirect(w, r, next(r, peopleURL(app), "saved"))
-}
-
-func orNone(names []string) string {
-	if len(names) == 0 {
-		return "none"
-	}
-	return strings.Join(names, ", ")
-}
-
-func (s *Server) createAppRole(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	s.createRole(w, r, sess, app.Key, rolesURL(app))
-}
-
-// roleIn finds a role that can be given in this app, with its hint there.
-func (s *Server) roleIn(r *http.Request, app config.App) (store.Role, error) {
-	roles, err := s.st.AppRoles(app.Key)
-	if i := slices.IndexFunc(roles, func(role store.Role) bool { return role.ID == pathID(r) }); i >= 0 {
-		return roles[i], err
-	}
-	return store.Role{}, errors.Join(err, store.ErrNotFound)
-}
-
-func (s *Server) appRole(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	role, err := s.roleIn(r, app)
-	s.rolePage(w, r, sess, role, err, fmt.Sprintf("/admin/apps/%s/roles/%d", app.Key, role.ID), app.Key)
-}
-
-func (s *Server) appRoleAction(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	role, err := s.roleIn(r, app)
-	if err != nil || role.App == app.Key {
-		s.changeRole(w, r, sess, role, err, rolesURL(app))
-		return
-	}
-	// A shared role belongs to every app. Only its hint for this one can change.
-	if r.PathValue("action") != "describe" {
-		s.problem(w, r, sess, store.ErrNotFound)
-		return
-	}
-	if err := s.st.SetHint(app.Key, role.ID, clip(r.PostFormValue("description"))); err != nil {
-		s.problem(w, r, sess, err)
-		return
-	}
-	s.audit(r, sess.User.Username, "role_described", role.Name, "in "+app.Key)
-	redirect(w, r, rolesURL(app)+"?ok=saved")
 }

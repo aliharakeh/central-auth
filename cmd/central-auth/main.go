@@ -26,8 +26,8 @@ import (
 const usage = `Usage: central-auth [-config FILE] COMMAND
 
   serve                run the service
-  admin create NAME    create a system admin with a temporary password
-  admin recover NAME   re-enable NAME, make it a system admin, reset its password
+  admin create NAME    create a super admin with a temporary password
+  admin recover NAME   re-enable NAME, make it a super admin, reset its password
   nginx render DIR     write the NGINX files to DIR (does not touch NGINX)
   apply                put the config and the dashboard's apps into NGINX: write
                        the files, test them and reload NGINX (needs root)
@@ -179,7 +179,7 @@ func admin(st *store.Store, action, name string) error {
 	name = store.NormalizeUsername(name)
 	event := "admin_created"
 	if action == "create" {
-		if _, err := st.CreateUser(name, hash, true, tempFor); err != nil {
+		if _, err := st.CreateUser(name, hash, store.SuperAdmin, tempFor); err != nil {
 			return fmt.Errorf("create %s: %w", name, err)
 		}
 	} else {
@@ -189,7 +189,7 @@ func admin(st *store.Store, action, name string) error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		key := store.HashToken(name)
-		if err := errors.Join(st.Enable(u.ID), st.SetAdmin(u.ID, true), st.SetPassword(u.ID, hash, tempFor),
+		if err := errors.Join(st.Enable(u.ID), st.SetRole(u.ID, store.SuperAdmin), st.SetPassword(u.ID, hash, tempFor),
 			st.ClearAttempts("user:"+key, "device:"+key+":%", fmt.Sprintf("confirm:%d", u.ID))); err != nil {
 			return err
 		}
@@ -252,7 +252,7 @@ func doctor(cfg *config.Config, st *store.Store) error {
 	if err == nil && stats.Admins == 0 {
 		err = errors.New("none; run: central-auth admin create NAME")
 	}
-	report("active system admin", err)
+	report("active super admin", err)
 
 	if runtime.GOOS != "windows" {
 		fi, err := os.Stat(cfg.Database)

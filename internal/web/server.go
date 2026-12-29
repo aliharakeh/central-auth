@@ -62,24 +62,20 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 		return nil, err
 	}
 	funcs := template.FuncMap{
-		"time":  func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
-		"join":  func(v []string) string { return strings.Join(v, ", ") },
-		"label": label,
-		"labels": func(names []string) string {
-			var out []string
-			for _, n := range names {
-				out = append(out, label(n))
-			}
-			return strings.Join(out, ", ")
-		},
-		"ago":        func(t int64) string { return ago(st.Now().Unix(), t) },
-		"plural":     plural,
-		"dict":       dict,
-		"browser":    browserName,
-		"eventLabel": eventLabel,
-		"eventTone":  eventTone,
-		"initial":    func(name string) string { return strings.ToUpper(name[:min(1, len(name))]) },
-		"url":        func(a config.App) string { return s.cfg().AppURL(a) },
+		"time":        func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" },
+		"join":        func(v []string) string { return strings.Join(v, ", ") },
+		"label":       roleLabel,
+		"hint":        roleHint,
+		"globalRoles": func() []string { return []string{"", store.Guest, store.SuperAdmin} },
+		"appRoles":    func() []string { return []string{store.AppGuest, store.AppAdmin} },
+		"ago":         func(t int64) string { return ago(st.Now().Unix(), t) },
+		"plural":      plural,
+		"dict":        dict,
+		"browser":     browserName,
+		"eventLabel":  eventLabel,
+		"eventTone":   eventTone,
+		"initial":     func(name string) string { return strings.ToUpper(name[:min(1, len(name))]) },
+		"url":         func(a config.App) string { return s.cfg().AppURL(a) },
 		"opened": func(apps string) string {
 			if apps != "" {
 				return apps
@@ -211,7 +207,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		p.CSS = "/.auth/style.css"
 	}
 	p.CSS += "?v=" + styleVersion
-	p.Admin = p.User != nil && p.User.AuthAdmin && !p.User.MustChange
+	p.Admin = p.User != nil && p.User.SuperAdmin() && !p.User.MustChange
 	var buf bytes.Buffer
 	if err := s.pages[name].Execute(&buf, p); err != nil {
 		slog.Error("render page", "page", name, "err", err)

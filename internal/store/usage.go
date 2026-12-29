@@ -131,28 +131,20 @@ func (s *Store) Logins(days int) ([]Day, error) {
 	return out, err
 }
 
-// Grants returns what every user was given, by user and app.
-func (s *Store) Grants() (map[int64]map[string]Grant, error) {
+// AppRoles returns the roles in single apps, by user and app.
+func (s *Store) AppRoles() (map[int64]map[string]string, error) {
 	type row struct {
-		user int64
-		app  string
-		role int64 // 0 is the app admin's right
+		user      int64
+		app, role string
 	}
 	rows, err := query(s, func(r *sql.Rows, v *row) error { return r.Scan(&v.user, &v.app, &v.role) },
-		`SELECT user_id,app,role_id FROM grants UNION ALL SELECT user_id,app,0 FROM app_admins`)
-	out := map[int64]map[string]Grant{}
+		`SELECT user_id,app,role FROM app_roles WHERE app<>''`)
+	out := map[int64]map[string]string{}
 	for _, v := range rows {
 		if out[v.user] == nil {
-			out[v.user] = map[string]Grant{}
+			out[v.user] = map[string]string{}
 		}
-		g := out[v.user][v.app]
-		g.App = v.app
-		if v.role == 0 {
-			g.Admin = true
-		} else {
-			g.RoleIDs = append(g.RoleIDs, v.role)
-		}
-		out[v.user][v.app] = g
+		out[v.user][v.app] = v.role
 	}
 	return out, err
 }

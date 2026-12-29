@@ -43,7 +43,7 @@ func serve(cfg *config.Config) error {
 	for _, a := range cfg.Apps {
 		keys = append(keys, a.Key)
 	}
-	if err := st.Seed(keys); err != nil {
+	if err := st.Migrate(keys); err != nil {
 		return err
 	}
 	srv, err := web.New(cfg, st)

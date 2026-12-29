@@ -44,38 +44,25 @@ func paginate[T any](r *http.Request, all []T, size int) ([]T, pager) {
 // directory is everyone, every app and what connects them, for display only.
 // Decisions about access always read the database through store.Access.
 type directory struct {
-	apps   []config.App
-	users  []store.User
-	roles  []store.Role
-	grants map[int64]map[string]store.Grant
+	apps  []config.App
+	users []store.User
+	roles map[int64]map[string]string // in single apps
 }
 
 func (s *Server) directory() (*directory, error) {
 	users, err1 := s.st.Users("")
-	roles, err2 := s.st.Roles()
-	grants, err3 := s.st.Grants()
-	return &directory{s.cfg().Apps, users, roles, grants}, errors.Join(err1, err2, err3)
+	roles, err2 := s.st.AppRoles()
+	return &directory{s.cfg().Apps, users, roles}, errors.Join(err1, err2)
 }
 
 // cell is one user in one app.
 type cell struct {
-	App              config.App
-	System, AppAdmin bool // have every role
-	Roles            []string
+	App config.App
+	store.Access
 }
 
-func (c cell) All() bool     { return c.System || c.AppAdmin }
-func (c cell) Allowed() bool { return c.All() || len(c.Roles) > 0 }
-
 func (d *directory) cell(u store.User, app config.App) cell {
-	g := d.grants[u.ID][app.Key]
-	c := cell{App: app, System: u.AuthAdmin, AppAdmin: g.Admin}
-	for _, role := range d.roles {
-		if g.Has(role.ID) {
-			c.Roles = append(c.Roles, role.Name)
-		}
-	}
-	return c
+	return cell{app, store.Access{Global: u.Role, InApp: d.roles[u.ID][app.Key]}}
 }
 
 // reach lists the apps a user can open.
@@ -90,12 +77,12 @@ func (d *directory) reach(u store.User) []cell {
 }
 
 // members counts the active users who can open an app, and those among them
-// who were let in, rather than being a system admin.
+// who were let in, rather than being a super admin.
 func (d *directory) members(app config.App) (all, given int) {
 	for _, u := range d.users {
 		if c := d.cell(u, app); !u.Disabled && c.Allowed() {
 			all++
-			if !c.System {
+			if !u.SuperAdmin() {
 				given++
 			}
 		}
@@ -110,10 +97,10 @@ func (d *directory) app(key string) *config.App {
 	return nil
 }
 
-// holds reports whether the user was given the role, in one app or in any.
-func (d *directory) holds(u store.User, roleID int64, app string) bool {
-	return slices.ContainsFunc(d.apps, func(a config.App) bool {
-		return (app == "" || a.Key == app) && d.grants[u.ID][a.Key].Has(roleID)
+// holds reports whether the user has the role, in one app or in any.
+func (d *directory) holds(u store.User, role, app string) bool {
+	return u.Role == role || slices.ContainsFunc(d.apps, func(a config.App) bool {
+		return (app == "" || a.Key == app) && d.roles[u.ID][a.Key] == role
 	})
 }
 
@@ -136,11 +123,10 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, sess *store
 	if app != nil {
 		shown, key = []config.App{*app}, app.Key
 	}
-	roleID, _ := strconv.ParseInt(role, 10, 64)
 	var users []store.User
 	for _, u := range d.users {
 		open := slices.ContainsFunc(shown, func(a config.App) bool { return d.cell(u, a).Allowed() })
-		if !strings.Contains(u.Username, q) || role == "none" && open || role == "any" && !open || roleID > 0 && !d.holds(u, roleID, key) {
+		if !strings.Contains(u.Username, q) || role == "none" && open || role == "any" && !open || slices.Contains(store.Roles, role) && !d.holds(u, role, key) {
 			continue
 		}
 		users = append(users, u)
@@ -155,7 +141,7 @@ func (s *Server) adminAccess(w http.ResponseWriter, r *http.Request, sess *store
 	}
 	v.Del("ok")
 	s.adminPage(w, r, sess, "admin_access", "Access", "access", map[string]any{"Rows": rows, "Shown": shown, "Apps": d.apps,
-		"Groups": s.groups(d.roles), "Query": q, "App": key, "Role": role, "RoleID": roleID, "Pages": pages,
+		"Roles": store.Roles, "Query": q, "App": key, "Role": role, "Pages": pages,
 		"Filtered": q != "" || key != "" || role != "", "Here": r.URL.Path + "?" + v.Encode()}, nil)
 }
 

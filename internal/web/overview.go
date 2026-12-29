@@ -87,11 +87,11 @@ func sparkline(daily []int) []spark {
 
 // appInfo is one app with its people and its usage.
 type appInfo struct {
-	App            config.App
-	People, Given  int // who can open it, and without the system admins
-	Percent, Roles int
-	Usage          store.Usage
-	Spark          []spark
+	App           config.App
+	People, Given int // who can open it, and without the super admins
+	Percent       int
+	Usage         store.Usage
+	Spark         []spark
 }
 
 func (s *Server) appInfos(d *directory) ([]appInfo, error) {
@@ -110,11 +110,6 @@ func (s *Server) appInfos(d *directory) ([]appInfo, error) {
 		}
 		i.People, i.Given = d.members(a)
 		i.Percent = i.People * 100 / max(1, active)
-		for _, role := range d.roles {
-			if role.App == a.Key {
-				i.Roles++
-			}
-		}
 		i.Spark = sparkline(i.Usage.Daily)
 		out = append(out, i)
 	}
@@ -158,11 +153,11 @@ func (s *Server) todos(d *directory, stats store.Stats, apps []appInfo) []todo {
 	add(expired, "1 temporary password ran out unused", "%d temporary passwords ran out unused", "warn", "/admin/users?show=expired", "Reset")
 	for _, a := range apps {
 		if a.Given == 0 {
-			out = append(out, todo{"info", "Only system admins can open " + a.App.Name, "/admin/apps/" + a.App.Key + "/people/add", "Add people"})
+			out = append(out, todo{"info", "Only super admins can open " + a.App.Name, "/admin/apps/" + a.App.Key + "/people/add", "Add people"})
 		}
 	}
 	if stats.Admins == 1 && stats.Users > 1 {
-		out = append(out, todo{"info", "There is only one system admin. A second one can help if a password is lost", "/admin/users", "Choose one"})
+		out = append(out, todo{"info", "There is only one super admin. A second one can help if a password is lost", "/admin/users", "Choose one"})
 	}
 	return out
 }

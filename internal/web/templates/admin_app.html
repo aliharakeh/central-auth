@@ -11,16 +11,16 @@
 <div class="grid items-end gap-4 sm:grid-cols-2">
 <div><label class="label" for="path">Path on {{.Data.Origin}}</label><input class="input" id="path" name="path" value="{{$f.Path}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>
 {{if or .Data.Domain $f.Host}}<div><label class="label" for="host">Or a hostname of its own</label><input class="input" id="host" name="host" value="{{$f.Host}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="app1.example.com"></div>{{end}}
-{{if .Data.New}}<div><label class="label" for="key">Key for its roles</label><input class="input" id="key" name="key" maxlength="32" value="{{$f.Key}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>{{end}}</div>
+{{if .Data.New}}<div><label class="label" for="key">Permanent key</label><input class="input" id="key" name="key" maxlength="32" value="{{$f.Key}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>{{end}}</div>
 <div class="grid gap-2 sm:grid-cols-2">{{template "option" (dict "Name" "pass_cookies" "Value" "1" "Checked" $f.PassCookies "Label" "The app uses cookies of its own" "Hint" "For its sessions, forms or preferences.")}}
 {{template "option" (dict "Name" "keep_path" "Value" "1" "Checked" $f.KeepPath "Label" "Keep the path in requests" "Hint" "If the app has a \"base path\" setting that needs it.")}}</div>
 <div class="grid items-end gap-4 sm:grid-cols-2"><div><label class="label" for="max_body_mb">Largest upload in MB</label><input class="input" id="max_body_mb" name="max_body_mb" inputmode="numeric" value="{{$f.MaxBodyMB}}" autocomplete="off"></div>
 <div><label class="label" for="upstream_host">Host header (optional)</label><input class="input" id="upstream_host" name="upstream_host" value="{{$f.UpstreamHost}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="localhost"></div></div>
-<div><label class="label" for="rules">Parts that need a certain role</label><textarea class="input min-h-20 font-mono" id="rules" name="rules" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="/settings manager,admin" aria-describedby="rules-hint">{{$f.Rules}}</textarea>
-<p class="hint" id="rules-hint">One path per line, then the roles that may open it.</p></div>
+<div><label class="label" for="rules">Parts that need a certain role</label><textarea class="input min-h-20 font-mono" id="rules" name="rules" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="/settings app-admin" aria-describedby="rules-hint">{{$f.Rules}}</textarea>
+<p class="hint" id="rules-hint">One path per line, then who may open it: app-admin, guest, app-guest or super-admin. Super admins always may.</p></div>
 </div></details>
 <button class="button">{{if .Data.New}}Add app{{else}}Save app{{end}}</button>
 </form>
-{{if not .Data.New}}<section class="card mt-6 max-w-3xl p-6"><h2 class="card-title">Remove this app</h2><p class="hint mb-4">Its address stops working. The app itself keeps running, and its roles and people are kept in case you add it again.</p>
+{{if not .Data.New}}<section class="card mt-6 max-w-3xl p-6"><h2 class="card-title">Remove this app</h2><p class="hint mb-4">Its address stops working. The app itself keeps running, and its people are kept in case you add it again.</p>
 <form method="post" action="/admin/apps/{{$f.Key}}/delete"><button class="button danger">Remove {{.Data.App.Name}}</button></form></section>{{end}}
 {{end}}
