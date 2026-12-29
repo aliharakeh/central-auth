@@ -1,20 +1,12 @@
+{{define "lead"}}<p class="mt-1 text-sm text-muted">A role says what someone may do. It counts only in the app where you give it.</p>{{end}}
+{{define "actions"}}<button type="button" class="button" popovertarget="new-role">{{template "icon" "plus"}}New role</button>{{end}}
 {{define "body"}}
-<section><h2>Who can do what</h2>
-<dl class="who-can">
-<div><dt>System admin</dt><dd>Manages this whole service: users, passwords, apps and roles. Has every role in every app.</dd></div>
-<div><dt>App admin</dt><dd>Has every role in one app. Decides who may open it and with which roles. Cannot create accounts or reset passwords.</dd></div>
-<div><dt>Everyone else</dt><dd>Can open only the apps where they have a role, and do there what the role allows.</dd></div>
-</dl><p>You give all of these on the page of a user. A role counts only in the app where you give it.</p></section>
-<details><summary>Create a role</summary>
-<form method="post" action="/admin/roles"><div class="row">
-<div class="field"><label for="app">Exists in</label><select id="app" name="app"><option value="">Every app</option>{{range .Data.Apps}}<option value="{{.Key}}">{{.Name}}</option>{{end}}</select></div>
-<div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-hint" required></div>
-<div class="field"><label for="description">What can they do?</label><input id="description" name="description" maxlength="200" autocomplete="off" placeholder="Can read the monthly reports" required></div></div>
-<p class="hint field" id="name-hint">A short name such as Report reader, in English letters. Apps receive it as report-reader and must know it. It can't be changed later. Creating a role gives it to nobody.</p>
-<button>Create role</button></form></details>
-{{range $i, $g := .Data.Groups}}<section><h2 id="g{{$i}}">{{$g.Name}}</h2>
-{{if $g.Roles}}<div class="table" role="region" aria-labelledby="g{{$i}}" tabindex="0"><table>
-<thead><tr><th scope="col">Role</th><th scope="col">What they can do</th><th scope="col">Users</th></tr></thead>
-<tbody>{{range $g.Roles}}<tr><th scope="row"><a href="/admin/roles/{{.ID}}">{{label .Name}}</a></th><td data-label="What they can do">{{or .Description "No hint yet."}}</td><td data-label="Users">{{.Holders}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p class="empty">No roles.</p>{{end}}</section>{{end}}
+<div class="dialog" id="new-role" popover aria-labelledby="new-role-title"><h2 class="mb-4 text-lg font-semibold" id="new-role-title">New role</h2>{{template "new-role" (dict "Action" "/admin/roles" "Apps" .Data.Apps)}}</div>
+<dl class="mb-6 grid gap-4 text-sm md:grid-cols-3">
+<div class="card p-4"><dt><span class="badge info">System admin</span></dt><dd class="mt-2 text-muted">Manages this whole service. Has every role in every app.</dd></div>
+<div class="card p-4"><dt><span class="badge info">App admin</span></dt><dd class="mt-2 text-muted">Has every role in one app, and decides who may open it.</dd></div>
+<div class="card p-4"><dt><span class="badge">Everyone else</span></dt><dd class="mt-2 text-muted">Opens only the apps where they have a role, and does there what it allows. <a class="link" href="/admin/access">See who has what</a></dd></div></dl>
+{{range .Data.Groups}}{{if or .Roles (not .App)}}<details class="card group mb-4"{{if not .App}} open{{end}}><summary class="flex items-center gap-3 rounded-2xl px-5 py-4 hover:bg-sunken/60"><h2 class="card-title flex-1">{{if .App}}Only in {{.Name}}{{else}}Shared roles, for every app{{end}}</h2><span class="text-sm text-muted">{{plural (len .Roles) "role" "roles"}}</span><span class="text-muted transition-transform group-open:rotate-180">{{template "icon" "down"}}</span></summary>
+<ul class="divide-y divide-line border-t border-line text-sm">{{range .Roles}}<li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4"><div class="min-w-48 flex-1"><a class="font-medium hover:text-accent-ink" href="/admin/roles/{{.ID}}">{{label .Name}}</a><p class="mt-1 text-muted">{{or .Description "No hint yet."}}</p></div>
+<a class="link" href="/admin/access?role={{.ID}}{{with .App}}&amp;app={{.}}{{end}}">{{plural .Holders "person" "people"}}</a><a class="button quiet small" href="/admin/roles/{{.ID}}" aria-label="Edit {{label .Name}}">Edit</a></li>{{else}}<li class="px-5 py-4 text-muted">No roles.</li>{{end}}</ul></details>{{end}}{{end}}
 {{end}}

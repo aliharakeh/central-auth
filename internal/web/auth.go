@@ -550,6 +550,10 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if err := s.st.Visit(sess.User.ID, app.Key); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	h := w.Header()
 	h.Set("X-Auth-User", sess.User.Username)
 	h.Set("X-Auth-App", app.Key)

@@ -1,18 +1,13 @@
-{{define "body"}}
-<details><summary>Create a user</summary>
-<form method="post" action="/admin/users">
-<div class="field"><label for="username">Username</label>
-<input id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required>
-<p class="hint" id="username-hint">2 to 64 characters: letters, digits and . _ @ + -</p></div>
-<button>Create user</button></form></details>
-<section><h2 id="all">All users</h2>
-<form method="get" action="/admin/users" role="search" class="search"><div><label for="q">Find by username</label>
-<input id="q" name="q" type="search" value="{{.Data.Query}}" autocomplete="off" enterkeyhint="search"></div><button class="quiet">Search</button></form>
-{{if .Data.Users}}<div class="table" role="region" aria-labelledby="all" tabindex="0"><table>
-<thead><tr><th scope="col">Username</th><th scope="col">Status</th><th scope="col">Dashboard</th><th scope="col">Created</th></tr></thead>
-<tbody>{{range .Data.Users}}<tr><th scope="row"><a href="/admin/users/{{.ID}}">{{.Username}}</a></th>
-<td data-label="Status">{{if .Disabled}}<span class="badge bad">Disabled</span>{{else if .MustChange}}<span class="badge warn">Temporary password</span>{{else}}<span class="badge ok">Active</span>{{end}}</td>
-<td data-label="Dashboard">{{if .AuthAdmin}}<span class="badge info">System admin</span>{{else}}No{{end}}</td><td data-label="Created" class="time">{{time .Created}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p class="empty">No users match.</p>{{end}}
-</section>
+{{define "actions"}}<a class="button" href="/admin/users/new">{{template "icon" "plus"}}New user</a>{{end}}
+{{define "body"}}{{$d := .Data}}
+<section class="card"><form method="get" action="/admin/users" role="search" class="flex flex-wrap gap-3 border-b border-line p-4">
+<input class="input min-w-40 flex-1" name="q" type="search" value="{{$d.Query}}" placeholder="Find by username" aria-label="Find by username" autocomplete="off" enterkeyhint="search">
+<select class="input flex-1 sm:max-w-56" name="show" aria-label="Show"><option value="">All users</option><option value="admins"{{if eq $d.Show "admins"}} selected{{end}}>System admins</option><option value="closed"{{if eq $d.Show "closed"}} selected{{end}}>Cannot open any app</option><option value="expired"{{if eq $d.Show "expired"}} selected{{end}}>Password ran out</option><option value="disabled"{{if eq $d.Show "disabled"}} selected{{end}}>Disabled</option></select>
+<button class="button quiet">Search</button></form>
+{{if $d.Users}}<div class="relative overflow-x-auto" role="region" aria-label="Users" tabindex="0"><table class="rows"><thead><tr><th scope="col">User</th><th scope="col">Can open</th><th scope="col">Status</th><th scope="col">Last login</th></tr></thead>
+<tbody>{{range $d.Users}}<tr><th scope="row"><a class="flex items-center gap-3 hover:text-accent-ink" href="/admin/users/{{.ID}}"><span class="avatar" aria-hidden="true">{{initial .Username}}</span><span class="wrap-anywhere">{{.Username}}</span></a></th>
+<td><span class="flex flex-wrap gap-1.5">{{if .AuthAdmin}}<span class="badge info">Everything, as system admin</span>{{else}}{{range $i, $c := .Reach}}{{if lt $i 3}}<span class="badge" title="{{if $c.AppAdmin}}App admin{{else}}{{labels $c.Roles}}{{end}}">{{$c.App.Name}}</span>{{end}}{{else}}<span class="text-muted">No app</span>{{end}}{{if gt (len .Reach) 3}}<span class="badge">+{{len (slice .Reach 3)}}</span>{{end}}{{end}}</span></td>
+<td>{{if .Disabled}}<span class="badge bad">Disabled</span>{{else if not .MustChange}}<span class="badge ok">Active</span>{{else if le .TempExpires $d.Now}}<span class="badge bad">Password ran out</span>{{else}}<span class="badge warn">Temporary password</span>{{end}}</td>
+<td class="text-muted">{{template "ago" .Login}}</td></tr>{{end}}</tbody></table></div>{{template "pages" $d.Pages}}
+{{else}}<p class="p-6 text-sm text-muted">No users match.</p>{{end}}</section>
 {{end}}

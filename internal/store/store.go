@@ -103,12 +103,20 @@ CREATE TABLE IF NOT EXISTS audit(
   ip TEXT NOT NULL,
   detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
+CREATE TABLE IF NOT EXISTS visits(  -- who opened which app on which day
+  day INTEGER NOT NULL,
+  app TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY(day, app, user_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS visits_user ON visits(user_id);
 `
 
 type Store struct {
 	db        *sql.DB
 	Now       func() time.Time
 	Idle, Max time.Duration
+	visits    visitLog
 }
 
 // Open opens or creates the database, readable only by its owner.
@@ -128,7 +136,7 @@ func Open(path string, idle, max time.Duration) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, Now: time.Now, Idle: idle, Max: max}, nil
+	return &Store{db: db, Now: time.Now, Idle: idle, Max: max, visits: visitLog{last: map[visitKey]int64{}}}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -523,13 +531,6 @@ func (s *Store) SetGrants(userID int64, grants []Grant) error {
 	})
 }
 
-// AppUsers returns everyone who can open the app.
-func (s *Store) AppUsers(app string) ([]User, error) {
-	return query(s, func(r *sql.Rows, u *User) error { return r.Scan(u.fields()...) },
-		`SELECT `+userCols+` FROM users u WHERE u.auth_admin OR u.id IN
-			(SELECT user_id FROM grants WHERE app=?1 UNION SELECT user_id FROM app_admins WHERE app=?1) ORDER BY u.username`, app)
-}
-
 // Access is what a user may do in one app.
 type Access struct {
 	General, App        []string // role names, general ones and the app's own
@@ -805,6 +806,7 @@ func (s *Store) Audit(actor, event, target, ip, detail string) error {
 
 type AuditFilter struct {
 	User, Event string
+	Changes     bool // only what someone changed, without logins and refusals
 	From, To    int64
 	Before      int64
 	Limit       int
@@ -815,15 +817,21 @@ func (s *Store) AuditLog(f AuditFilter) ([]Event, error) {
 		return r.Scan(&e.ID, &e.At, &e.Actor, &e.Name, &e.Target, &e.IP, &e.Details)
 	}, `SELECT id,at,actor,event,target,ip,detail FROM audit
 		WHERE (?1='' OR actor=?1 OR target=?1) AND (?2='' OR event=?2)
-		AND at>=?3 AND (?4=0 OR at<?4) AND (?5=0 OR id<?5) ORDER BY id DESC LIMIT ?6`,
-		NormalizeUsername(f.User), f.Event, f.From, f.To, f.Before, f.Limit)
+		AND at>=?3 AND (?4=0 OR at<?4) AND (?5=0 OR id<?5)
+		AND (NOT ?7 OR event NOT IN ('login','logout','login_failed','access_denied','admin_denied','confirm_failed')) ORDER BY id DESC LIMIT ?6`,
+		NormalizeUsername(f.User), f.Event, f.From, f.To, f.Before, f.Limit, f.Changes)
 }
 
 func (s *Store) AuditEvents() ([]string, error) {
 	return query(s, func(r *sql.Rows, v *string) error { return r.Scan(v) }, `SELECT DISTINCT event FROM audit ORDER BY event`)
 }
 
-type Stats struct{ Users, Disabled, Admins, Sessions, FailedToday int }
+// Stats are the numbers on top of the dashboard. "Today" is the last 24 hours,
+// "Before" the 24 hours before those.
+type Stats struct{ Users, Disabled, Admins, Sessions, SignedIn, FailedToday, FailedBefore int }
+
+// Failed reports whether failed logins rose to a number worth a look.
+func (v Stats) Failed() bool { return v.FailedToday >= 10 && v.FailedToday > 2*v.FailedBefore }
 
 func (s *Store) Stats() (v Stats, err error) {
 	a, b := s.liveArgs()
@@ -832,14 +840,16 @@ func (s *Store) Stats() (v Stats, err error) {
 		(SELECT count(*) FROM users WHERE disabled),
 		(SELECT count(*) FROM users WHERE auth_admin AND NOT disabled),
 		(SELECT count(*) FROM sessions s JOIN users u ON u.id=s.user_id WHERE`+sessionLive+`),
-		(SELECT count(*) FROM audit WHERE event='login_failed' AND at>?)`, a, b, s.now()-86400).
-		Scan(&v.Users, &v.Disabled, &v.Admins, &v.Sessions, &v.FailedToday)
+		(SELECT count(DISTINCT u.id) FROM sessions s JOIN users u ON u.id=s.user_id WHERE`+sessionLive+`),
+		(SELECT count(*) FROM audit WHERE event='login_failed' AND at>?),
+		(SELECT count(*) FROM audit WHERE event='login_failed' AND at>? AND at<=?)`, a, b, a, b, s.now()-day, s.now()-2*day, s.now()-day).
+		Scan(&v.Users, &v.Disabled, &v.Admins, &v.Sessions, &v.SignedIn, &v.FailedToday, &v.FailedBefore)
 	return v, err
 }
 
 // ---- maintenance ----
 
-// Prune removes expired rows. Audit entries are kept for a year.
+// Prune removes expired rows. Audit entries are kept for a year, visits for 90 days.
 func (s *Store) Prune() error {
 	a, b := s.liveArgs()
 	now := s.now()
@@ -853,6 +863,7 @@ func (s *Store) Prune() error {
 			{`DELETE FROM throttle WHERE updated_at<?`, []any{now - 86400}},
 			{`DELETE FROM devices WHERE last_used<?`, []any{now - 180*86400}},
 			{`DELETE FROM audit WHERE at<?`, []any{now - 365*86400}},
+			{`DELETE FROM visits WHERE day<?`, []any{(now - visitsSince) / day}},
 		} {
 			if _, err := tx.Exec(q.sql, q.args...); err != nil {
 				return err

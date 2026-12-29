@@ -7,7 +7,7 @@ description: Build, run, test and change the central-auth service on a developme
 
 Run every command from the repository root. Go is the only requirement: it
 downloads the toolchain pinned in `go.mod`. NGINX, certificates and Docker are
-not needed.
+not needed. Node.js is needed only to change the look.
 
 ## Check that it works
 
@@ -56,6 +56,13 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...               # after chan
 go run ./cmd/central-auth -config deploy/config.example.json nginx render deploy/nginx
 ```
 
+The look is Tailwind CSS. After changing `internal/web/tailwind.css` or a class in a
+template, rebuild the committed `internal/web/style.css`, or a test fails:
+
+```sh
+npm ci && npm run css
+```
+
 In a disposable container or VM with NGINX installed, also test the generated
 files with a real NGINX. The test skips itself without the variable. Do not
 install NGINX on the user's own machine for this.
@@ -76,12 +83,14 @@ IP address and apps below paths.
 | `build.sh` | Builds the release binaries into `bin/` |
 | `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
 | `internal/password` | Hashing and password rules |
-| `internal/store` | Database schema, users, roles, sessions, login delays, audit log |
+| `internal/store` | Database schema, users, roles, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
 | `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
+| `internal/web/overview.go`, `access.go` | Overview with its charts, and people against apps |
 | `internal/web/people.go` | People and roles of one app, the only pages for app admins |
 | `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
-| `internal/web/templates`, `style.css` | Pages, without JavaScript |
+| `internal/web/templates` | Pages, without JavaScript. `layout.html` has the shared parts |
+| `internal/web/tailwind.css` | Colors and components. `style.css` is built from it, never edit that |
 | `internal/nginx` | NGINX file generator |
 
 ## Rules to keep
@@ -92,7 +101,8 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt. What app admins may do goes into `peopleRoutes`, which checks the app in the address. Never widen it beyond that app.
-- Do not add JavaScript or inline styles. The Content-Security-Policy blocks them.
+- Do not add JavaScript or inline styles. The Content-Security-Policy blocks them. Use `popover`, `details` and SVG attributes, as the pages do.
+- Lists show at most 25 rows (`paginate`). Elsewhere show a count that links to the list.
 - The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
 - `dev_http` is only for localhost names. Do not loosen that check.
 

@@ -1,0 +1,11 @@
+{{define "crumb"}}{{if .Admin}}{{template "up" (dict "Href" "/admin/apps" "Text" "Apps")}}{{else}}{{template "up" (dict "Href" "/" "Text" "Your apps")}}{{end}}{{end}}
+{{define "lead"}}{{template "app-lead" .Data.App}}{{end}}
+{{define "actions"}}<button type="button" class="button" popovertarget="new-role">{{template "icon" "plus"}}New role</button>{{end}}
+{{define "body"}}{{$d := .Data}}{{$b := printf "/admin/apps/%s" $d.App.Key}}
+{{template "app-tabs" (dict "App" $d.App "Tab" "roles" "Admin" .Admin)}}
+<div class="dialog" id="new-role" popover aria-labelledby="new-role-title"><h2 class="mb-4 text-lg font-semibold" id="new-role-title">New role in {{$d.App.Name}}</h2>{{template "new-role" (dict "Action" (printf "%s/roles" $b))}}</div>
+<p class="mb-4 max-w-2xl text-sm text-muted">The app itself decides what a role may do. Keep each hint true to it: people see the hint wherever the role is given.</p>
+<ul class="card divide-y divide-line">{{range $d.Roles}}<li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 text-sm"><div class="min-w-48 flex-1"><p class="flex flex-wrap items-center gap-2"><a class="font-medium hover:text-accent-ink" href="{{$b}}/roles/{{.ID}}">{{label .Name}}</a>{{if .App}}<span class="badge info">Only here</span>{{else}}<span class="badge">Shared</span>{{end}}</p><p class="mt-1 text-muted">{{or .Description "No hint yet."}}</p></div>
+<a class="link" href="{{$b}}/people?role={{.ID}}">{{plural .Holders "person" "people"}}</a><a class="button quiet small" href="{{$b}}/roles/{{.ID}}" aria-label="Edit {{label .Name}}">Edit</a></li>{{end}}
+<li class="px-5 py-4 text-sm"><p class="flex items-center gap-2"><span class="font-medium">App admin</span><span class="badge">Built in</span></p><p class="mt-1 text-muted">{{template "app-admin-hint"}} Only system admins appoint them.</p></li></ul>
+{{end}}

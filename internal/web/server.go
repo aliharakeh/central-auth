@@ -72,8 +72,14 @@ func New(cfg *config.Config, st *store.Store) (*Server, error) {
 			}
 			return strings.Join(out, ", ")
 		},
-		"list": func(v ...string) []string { return v },
-		"url":  func(a config.App) string { return s.cfg().AppURL(a) },
+		"ago":        func(t int64) string { return ago(st.Now().Unix(), t) },
+		"plural":     plural,
+		"dict":       dict,
+		"browser":    browserName,
+		"eventLabel": eventLabel,
+		"eventTone":  eventTone,
+		"initial":    func(name string) string { return strings.ToUpper(name[:min(1, len(name))]) },
+		"url":        func(a config.App) string { return s.cfg().AppURL(a) },
 		"opened": func(apps string) string {
 			if apps != "" {
 				return apps

@@ -48,3 +48,4 @@ hashes of tokens.
 - NGINX's `error.log` can contain a one-time code when a request is refused or fails. It works once, for 30 seconds, in one browser.
 - Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves.
 - Audit entries are removed after one year.
+- The dashboard counts usage. The database keeps which user opened which app on which day, and when last, for 90 days. It records no pages.

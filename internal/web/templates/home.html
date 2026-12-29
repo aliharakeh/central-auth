@@ -1,8 +1,9 @@
 {{define "body"}}
-{{if .Data}}<ul class="apps">{{range .Data}}<li><h2><a href="{{.URL}}">{{.Name}}</a></h2>
-{{if .Access.AuthAdmin}}<p class="badges"><span class="badge info">System admin</span></p><p class="does">You can do everything in this app.</p>
-{{else if .Access.AppAdmin}}<p class="badges"><span class="badge info">App admin</span></p><p class="does">You can do everything in this app, and decide who may open it.</p>
-{{else}}{{range .Held}}<p class="badges"><span class="badge">{{label .Name}}</span></p>{{with .Description}}<p class="does">{{.}}</p>{{end}}{{end}}{{end}}
-{{with .Manage}}<p class="more"><a href="{{.}}">People and roles</a></p>{{end}}</li>{{end}}</ul>
-{{else}}<section class="slim"><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
+{{if .Data}}<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{{range .Data}}<li class="card relative flex flex-col p-5 transition-colors hover:border-accent">
+<div class="flex items-center gap-3"><span class="avatar app" aria-hidden="true">{{initial .Name}}</span><h2 class="min-w-0 flex-1 truncate font-semibold"><a class="after:absolute after:inset-0 after:rounded-2xl" href="{{.URL}}">{{.Name}}</a></h2><span class="text-muted">{{template "icon" "right"}}</span></div>
+<div class="mt-4 space-y-2 text-sm">{{if .Access.AuthAdmin}}<p><span class="badge info">System admin</span></p><p class="text-muted">You can do everything in this app.</p>
+{{else if .Access.AppAdmin}}<p><span class="badge info">App admin</span></p><p class="text-muted">You can do everything in this app, and decide who may open it.</p>
+{{else}}{{range .Held}}<p><span class="badge">{{label .Name}}</span>{{with .Description}}<span class="mt-1 block text-muted">{{.}}</span>{{end}}</p>{{end}}{{end}}</div>
+{{with .Manage}}<p class="relative z-10 mt-auto w-fit pt-4 text-sm"><a class="link" href="{{.}}">People and roles</a></p>{{end}}</li>{{end}}</ul>
+{{else}}<section class="card max-w-lg p-6"><p>You cannot open any app yet. Ask an administrator for access.</p></section>{{end}}
 {{end}}

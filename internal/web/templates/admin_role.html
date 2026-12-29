@@ -1,11 +1,11 @@
-{{define "body"}}{{$r := .Data.Role}}
-{{$shared := and .Data.InApp (not $r.App)}}<section class="slim"><p>The app receives this role as <code>{{$r.Name}}</code>.</p><form method="post" action="{{.Data.Base}}/describe">
-<div class="field"><label for="description">What can they do{{if $shared}} in this app{{end}}?</label><input id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off" aria-describedby="does-hint">
-<p class="hint" id="does-hint">{{if $shared}}Only for this app. Leave it empty for the usual text.{{else if $r.App}}Shown wherever this role is given.{{else}}The usual text. An app can have its own, on its "People and roles" page.{{end}} It explains the role but does not change what the app allows.</p></div>
-<button>Save hint</button></form></section>
-{{if $shared}}<section class="slim"><h2>Who has it here</h2>{{if .Data.Holders}}<ul>{{range .Data.Holders}}<li>{{.Username}}</li>{{end}}</ul>{{else}}<p>Nobody was given this role here.</p>{{end}}</section>
-{{else}}<section class="slim"><h2>Delete this role</h2>
-{{if .Data.Holders}}<p>These users will lose it immediately:</p><ul>{{range .Data.Holders}}<li>{{if $.Admin}}<a href="/admin/users/{{.ID}}">{{.Username}}</a>{{else}}{{.Username}}{{end}}{{if not $r.App}} in {{.App}}{{end}}</li>{{end}}</ul>{{else}}<p>Nobody was given this role.</p>{{end}}
-<form method="post" action="{{.Data.Base}}/delete"><button class="danger">Delete role {{label $r.Name}}</button></form></section>{{end}}
-{{with .Data.InApp}}<p><a href="/admin/apps/{{.}}/people">All roles and people of this app</a></p>{{end}}
+{{define "crumb"}}{{with .Data.InApp}}{{template "up" (dict "Href" (printf "/admin/apps/%s/roles" .Key) "Text" (printf "Roles in %s" .Name))}}{{else}}{{template "up" (dict "Href" "/admin/roles" "Text" "Roles")}}{{end}}{{end}}
+{{define "lead"}}<p class="mt-1 text-sm text-muted">{{if .Data.Role.App}}Exists in one app only{{else}}Shared role, counts in each app where it is given{{end}}. Apps receive it as <code>{{.Data.Role.Name}}</code>.</p>{{end}}
+{{define "body"}}{{$r := .Data.Role}}{{$shared := and .Data.InApp (not $r.App)}}
+<div class="max-w-3xl space-y-6"><section class="card p-5"><form method="post" action="{{.Data.Base}}/describe">
+<label class="label" for="description">What can they do{{if $shared}} in this app{{end}}?</label><input class="input" id="description" name="description" maxlength="200" value="{{$r.Description}}" autocomplete="off" aria-describedby="does-hint">
+<p class="hint mb-4" id="does-hint">{{if $shared}}Only for this app. Leave it empty for the usual text.{{else if $r.App}}Shown wherever this role is given.{{else}}The usual text. An app can have its own, on its "Roles" tab.{{end}} It explains the role but does not change what the app allows.</p>
+<button class="button">Save hint</button></form></section>
+<section class="card"><h2 class="card-title px-5 py-4">Who has it</h2><ul class="divide-y divide-line border-t border-line text-sm">{{range .Data.Uses}}<li class="flex items-center gap-3 px-5 py-3"><span class="avatar app" aria-hidden="true">{{initial .Name}}</span><span class="flex-1 font-medium">{{.Name}}</span>{{if .Count}}<a class="link" href="{{.Link}}">{{plural .Count "person" "people"}}</a>{{else}}<span class="text-muted">Nobody</span>{{end}}</li>{{else}}<li class="px-5 py-3 text-muted">No apps yet.</li>{{end}}</ul></section>
+{{if not $shared}}<section class="card p-5"><h2 class="card-title">Delete this role</h2><p class="hint mb-4">{{if .Data.Total}}It is given {{plural .Data.Total "time" "times"}}. Those people lose it immediately, and with it the app if they have no other role there.{{else}}Nobody was given this role.{{end}}</p>
+<form method="post" action="{{.Data.Base}}/delete"><button class="button danger">Delete role {{label $r.Name}}</button></form></section>{{end}}</div>
 {{end}}

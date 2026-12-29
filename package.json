@@ -1,0 +1,13 @@
+{
+  "name": "central-auth-css",
+  "private": true,
+  "description": "Builds internal/web/style.css. Only needed to change the look; the Go build uses the committed file.",
+  "scripts": {
+    "css": "tailwindcss -i internal/web/tailwind.css -o internal/web/style.css --minify",
+    "css:watch": "tailwindcss -i internal/web/tailwind.css -o internal/web/style.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

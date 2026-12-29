@@ -1,0 +1,9 @@
+{{define "crumb"}}{{template "up" (dict "Href" "/admin/users" "Text" "Users")}}{{end}}
+{{define "body"}}<form method="post" action="/admin/users" class="max-w-3xl space-y-6">
+<section class="card p-5"><label class="label" for="username">Username</label>
+<input class="input max-w-md" id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-hint" required autofocus>
+<p class="hint" id="username-hint">2 to 64 characters: letters, digits and . _ @ + - You get a temporary password to pass on.</p></section>
+{{if .Data.Apps}}<section class="card"><div class="px-5 py-4"><h2 class="card-title">What may they open?</h2><p class="hint">Optional. One role in an app is enough to open it. You can change this at any time.</p></div>
+<div class="border-t border-line">{{template "picker" .Data.Apps}}</div></section>{{end}}
+<button class="button">Create user</button></form>
+{{end}}

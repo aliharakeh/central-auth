@@ -89,10 +89,14 @@ a viewer in the next, and have no access to a third. Any role in an app opens it
 
 Every role has a hint that says what it allows. People see it on their start page, and
 admins wherever they give roles. An app can have its own hint for a shared role: open
-the app's "People and roles", then the role. A hint explains; only the app decides.
+the app's page, its "Roles" tab, then the role. A hint explains; only the app decides.
 The dashboard shows `report-reader` as "Report reader". Apps receive `report-reader`.
 
-Two kinds of people stand above the roles. Both are switches on the user's page:
+The dashboard connects people and apps from three sides: "Access" shows everyone
+against every app and opens any combination, an app's page adds several people at
+once, and a user's page has all apps of one person.
+
+Two kinds of people stand above the roles. Both are set on the user's page:
 
 | | System admin | App admin |
 |---|---|---|

@@ -51,7 +51,9 @@ func (s *Server) syncStatus() *syncNote {
 }
 
 func (s *Server) adminApps(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	s.adminPage(w, r, sess, "admin_apps", "Apps", "apps", map[string]any{"Apps": s.cfg().Apps, "Sync": s.syncStatus()}, nil)
+	d, err := s.directory()
+	apps, err2 := s.appInfos(d)
+	s.adminPage(w, r, sess, "admin_apps", "Apps", "apps", map[string]any{"Apps": apps, "Sync": s.syncStatus()}, errors.Join(err, err2))
 }
 
 // appForm holds the fields as the admin typed them.

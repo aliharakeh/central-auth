@@ -478,7 +478,7 @@ func TestDashboard(t *testing.T) {
 	e.user("mallory", false, "one:admin") // a role that is only named "admin"
 	m := e.browser()
 	m.login("mallory", goodPassword)
-	for _, p := range []string{"/admin", "/admin/users", "/admin/users/1", "/admin/roles", "/admin/sessions", "/admin/apps", "/admin/apps/one/people", "/admin/audit"} {
+	for _, p := range []string{"/admin", "/admin/users", "/admin/users/1", "/admin/users/new", "/admin/access", "/admin/roles", "/admin/sessions", "/admin/apps", "/admin/apps/one/people", "/admin/audit"} {
 		want(t, "non-admin GET "+p, m.get(auth+p).StatusCode, 404)
 		want(t, "anonymous GET "+p, e.browser().get(auth+p).loc, auth+"/login")
 	}
@@ -486,7 +486,7 @@ func TestDashboard(t *testing.T) {
 
 	b := e.browser()
 	b.login("boss", goodPassword)
-	for _, p := range []string{"", "/users", "/users/1", "/users/1/delete", "/roles", "/roles/1", "/sessions", "/apps", "/apps/one/people", "/apps/one/people/1", "/audit"} {
+	for _, p := range []string{"", "/users", "/users/1", "/users/1/delete", "/users/new", "/access", "/roles", "/roles/1", "/sessions", "/apps", "/apps/one/people", "/apps/one/people/1", "/apps/one/people/add", "/apps/one/roles", "/audit"} {
 		want(t, "admin GET "+p, b.get(auth+"/admin"+p).StatusCode, 200)
 	}
 	r := b.post(auth+"/admin/users", "username", "newbie")
@@ -682,8 +682,8 @@ func TestAppAdministrator(t *testing.T) {
 	want(t, "stranger's roles", a.post(one+"/people/"+id(lina), "role", viewer).StatusCode, 404)
 	want(t, "let in", a.post(one+"/people", "username", "Lina", "role", viewer).StatusCode, 303)
 	want(t, "let in again adds", a.post(one+"/people", "username", "lina", "role", auditor).StatusCode, 303)
-	want(t, "listed", strings.Contains(a.get(one+"/people").body, "Viewer, Auditor"), true)
-	want(t, "others are not", strings.Contains(a.get(one+"/people").body, "zoe"), false)
+	want(t, "listed", regexp.MustCompile(`>Viewer</span>\s*<span class="badge">Auditor<`).MatchString(a.get(one+"/people").body), true)
+	want(t, "others are not", strings.Contains(a.get(one+"/people").body+a.get(one+"/people/add").body+a.get(one+"/roles").body, "zoe"), false)
 	l := e.browser()
 	l.login("lina", goodPassword)
 	l.open("one", "/")
@@ -695,8 +695,8 @@ func TestAppAdministrator(t *testing.T) {
 
 	// The hint of a shared role, for their app only.
 	want(t, "new hint", a.post(one+"/roles/"+viewer+"/describe", "description", "Can ask <b>questions").StatusCode, 303)
-	want(t, "their people see it", strings.Contains(a.get(one+"/people").body, "Can ask &lt;b&gt;questions"), true)
-	want(t, "the other app does not", strings.Contains(b.get(auth+"/admin/apps/two/people").body, "Can ask"), false)
+	want(t, "their people see it", strings.Contains(a.get(one+"/people/add").body, "Can ask &lt;b&gt;questions"), true)
+	want(t, "the other app does not", strings.Contains(b.get(auth+"/admin/apps/two/people/add").body, "Can ask"), false)
 	r := a.get(one + "/roles/" + viewer)
 	want(t, "holders in other apps stay private", r.StatusCode == 200 && !strings.Contains(r.body, "zoe") && !strings.Contains(r.body, "/delete"), true)
 	want(t, "readable name", a.post(one+"/roles", "name", "Report reader", "description", "Can read").StatusCode, 303)
@@ -714,8 +714,8 @@ func TestAppAdministrator(t *testing.T) {
 	a.post(one+"/people/"+id(lina), "role", auditor, "app_admin", "one", "app", "two", "role", "two:"+viewer)
 	g, _ := e.st.Grant(lina.ID, "one")
 	want(t, "cannot appoint administrators", g.Admin, false)
-	for _, p := range []string{"", "/users", "/users/" + id(lina), "/roles", "/roles/" + auditor, "/sessions", "/apps", "/apps/new", "/apps/one",
-		"/audit", "/apps/two/people", "/apps/two/people/" + id(lina), "/apps/two/roles/" + secret, "/apps/one/roles/" + secret,
+	for _, p := range []string{"", "/access", "/users", "/users/new", "/users/" + id(lina), "/roles", "/roles/" + auditor, "/sessions", "/apps", "/apps/new", "/apps/one",
+		"/audit", "/apps/two/people", "/apps/two/people/" + id(lina), "/apps/two/people/add", "/apps/two/roles", "/apps/two/roles/" + secret, "/apps/one/roles/" + secret,
 		"/apps/one/people/" + id(other), "/apps/nope/people"} {
 		want(t, "GET /admin"+p, a.get(auth+"/admin"+p).StatusCode, 404)
 	}
@@ -734,7 +734,7 @@ func TestAppAdministrator(t *testing.T) {
 
 	e.now = e.now.Add(11 * time.Minute)
 	want(t, "asks for the password", strings.Contains(a.post(one+"/roles", "name", "late").body, "Confirm it"), true)
-	want(t, "after it", a.post(one+"/roles", "name", "late", "_password", goodPassword).loc, one+"/people?ok=created")
+	want(t, "after it", a.post(one+"/roles", "name", "late", "_password", goodPassword).loc, one+"/roles?ok=created")
 
 	want(t, "dismissed", b.post(auth+"/admin/users/"+id(ada)+"/roles", "app", "one", "_password", goodPassword).StatusCode, 303)
 	want(t, "closed to them at once", a.get(one+"/people").StatusCode, 404)

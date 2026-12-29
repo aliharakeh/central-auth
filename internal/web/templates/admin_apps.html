@@ -1,11 +1,11 @@
+{{define "lead"}}<p class="mt-1 max-w-2xl text-sm text-muted">Start an app on the server yourself, then add it here. It opens only after a login, for people who have a role in it.</p>{{end}}
+{{define "actions"}}<a class="button" href="/admin/apps/new">{{template "icon" "plus"}}Add an app</a>{{end}}
 {{define "body"}}
 {{template "sync" .Data.Sync}}
-<section><p>Start the app on the server yourself, then add it here. It opens only after a login, for people who have a role in it.</p>
-{{if .Data.Apps}}<div class="table" role="region" aria-label="Protected apps" tabindex="0"><table>
-<thead><tr><th scope="col">App</th><th scope="col">Key</th><th scope="col">Address</th><th scope="col">Runs at</th><th scope="col">Path rules</th><th scope="col">People</th></tr></thead>
-<tbody>{{range .Data.Apps}}<tr><th scope="row">{{if .Managed}}<a href="/admin/apps/{{.Key}}">{{.Name}}</a>{{else}}{{.Name}} <span class="muted">(config file)</span>{{end}}</th>
-<td data-label="Key">{{.Key}}</td><td data-label="Address"><a href="{{url .}}/">{{url .}}</a></td><td data-label="Runs at">{{.Upstream}}</td>
-<td data-label="Path rules">{{range .Rules}}{{.Path}} needs {{join .Roles}}. {{else}}none{{end}}</td><td data-label="People"><a href="/admin/apps/{{.Key}}/people" aria-label="People in {{.Name}}">Manage</a></td></tr>{{end}}</tbody>
-</table></div>{{else}}<p class="empty">No apps yet.</p>{{end}}</section>
-<p><a class="button" href="/admin/apps/new">Add an app</a></p>
+{{if .Data.Apps}}<ul class="grid gap-4 md:grid-cols-2">{{range .Data.Apps}}{{$b := printf "/admin/apps/%s" .App.Key}}<li class="card flex flex-col p-5">
+<div class="flex items-center gap-3"><span class="avatar app" aria-hidden="true">{{initial .App.Name}}</span><div class="min-w-0 flex-1"><h2 class="truncate font-semibold"><a class="hover:text-accent-ink" href="{{$b}}/people">{{.App.Name}}</a></h2><a class="link block truncate text-sm" href="{{url .App}}/">{{url .App}}</a></div>{{template "spark" .}}</div>
+<dl class="my-5 grid grid-cols-3 gap-3 text-sm"><div><dt class="text-xs text-muted">Can open it</dt><dd class="font-medium">{{plural .People "person" "people"}}</dd></div><div><dt class="text-xs text-muted">Used it, 7 days</dt><dd class="font-medium">{{plural .Usage.Week "person" "people"}}</dd></div><div><dt class="text-xs text-muted">Last opened</dt><dd class="font-medium">{{template "ago" .Usage.Last}}</dd></div></dl>
+<details class="mb-5 text-sm"><summary class="link w-fit text-xs">Technical details</summary><dl class="mt-2 space-y-1 text-muted"><div>Runs at <code>{{.App.Upstream}}</code></div><div>Key <code>{{.App.Key}}</code></div>{{range .App.Rules}}<div><code>{{.Path}}</code> needs {{join .Roles}}</div>{{else}}<div>No path rules</div>{{end}}</dl></details>
+<div class="mt-auto flex flex-wrap items-center gap-2"><a class="button quiet small" href="{{$b}}/people">People</a><a class="button quiet small" href="{{$b}}/roles">Roles</a>{{if .App.Managed}}<a class="button quiet small" href="{{$b}}">Settings</a>{{else}}<span class="badge" title="Change it in config.json on the server">From the config file</span>{{end}}<a class="link ml-auto text-sm" href="{{$b}}/people/add" aria-label="Add people to {{.App.Name}}">Add people</a></div></li>{{end}}</ul>
+{{else}}<section class="card p-8 text-center"><p class="mb-4 text-muted">No apps yet.</p><a class="button" href="/admin/apps/new">Add the first app</a></section>{{end}}
 {{end}}

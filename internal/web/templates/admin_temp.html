@@ -1,5 +1,5 @@
 {{define "body"}}
-<section class="slim"><p>Give this password to <strong>{{.Data.Username}}</strong> privately. It is shown only once, works for 24 hours, and must be changed at first sign-in.</p>
+<section class="card max-w-lg p-6"><p class="mb-4 text-sm">Give this password to <strong>{{.Data.Username}}</strong> privately. It is shown only once, works for 24 hours, and must be changed at first sign-in.</p>
 <p class="secret">{{.Data.Password}}</p>
-<a class="button" href="/admin/users/{{.Data.ID}}">Set roles for {{.Data.Username}}</a></section>
+<div class="mt-5 flex flex-wrap gap-2"><a class="button" href="/admin/users/{{.Data.ID}}">Open {{.Data.Username}}</a><a class="button quiet" href="/admin/users/new">Create another user</a></div></section>
 {{end}}

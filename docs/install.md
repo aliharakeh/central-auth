@@ -333,8 +333,10 @@ sudo central-auth apply && sudo systemctl restart central-auth
 |---|---|
 | Add an app, from this server, Docker or another machine | Dashboard, Apps, "Add an app". Details: [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
 | Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
-| Add a user | Dashboard, Users, "Create a user". Pass on the temporary password, then tick their roles in each app |
-| Let someone manage the people of one app | Dashboard, the user's page, "App admin" under that app |
+| Add a user | Dashboard, "New user". Tick their roles in each app, then pass on the temporary password |
+| See or change who can open what | Dashboard, Access. Select a cell |
+| Let several people into an app | Dashboard, Apps, the app, "Add people" |
+| Let someone manage the people of one app | Dashboard, the user's page, that app, "App admin" |
 | Limit the dashboard to a VPN | Set `admin_allow_cidrs` and apply |
 | Forgotten password | Dashboard, the user's page, "Reset password" |
 | Locked out of the dashboard | `sudo -u central-auth central-auth admin recover NAME` |

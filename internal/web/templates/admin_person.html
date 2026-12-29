@@ -1,13 +1,13 @@
+{{define "crumb"}}{{template "up" (dict "Href" .Data.Back "Text" .Data.App.Name)}}{{end}}
 {{define "body"}}{{$d := .Data}}{{$p := $d.P}}{{$app := $d.App}}
-<section class="slim">
-{{if $p.Disabled}}<p class="badges"><span class="badge bad">Disabled: cannot open anything now</span></p>{{end}}
-{{if $p.Access.All}}<p>{{$p.Username}} has every role in {{$app.Name}}, as {{if $p.Access.AuthAdmin}}system admin{{else}}app admin{{end}}. Only a system admin can change that. What you tick here counts once it ends.</p>{{end}}
-<form method="post" action="{{$d.Back}}/{{$p.ID}}">
-<fieldset><legend>Roles in {{$app.Name}}</legend>
-{{range $d.Roles}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if $d.Grant.Has .ID}} checked{{end}}><span>{{label .Name}}<span class="does">{{or .Description "No hint yet."}}</span></span></label>
-{{else}}<p class="muted">No roles.</p>{{end}}</fieldset>
-<button>Save roles</button></form></section>
-{{if not $p.Access.All}}<section class="slim"><h2>Remove access</h2><p>Takes away all roles in {{$app.Name}}. The account and its other apps stay.</p>
-<form method="post" action="{{$d.Back}}/{{$p.ID}}"><button class="danger">Remove {{$p.Username}} from {{$app.Name}}</button></form></section>{{end}}
-<p><a href="{{$d.Back}}">Everyone in {{$app.Name}}</a></p>
+<div class="max-w-3xl space-y-6"><section class="card p-5">
+{{if $p.Disabled}}<p class="mb-4"><span class="badge bad">Disabled: cannot open anything now</span></p>{{end}}
+{{if $p.Access.All}}<p class="notice warn">{{$p.Username}} has every role in {{$app.Name}}, as {{if $p.Access.AuthAdmin}}system admin{{else}}app admin{{end}}.{{if not .Admin}} Only a system admin can change that.{{end}} The other roles you tick count once that ends.</p>{{end}}
+<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+<fieldset><legend class="label">Roles in {{$app.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">
+{{range $d.Roles}}{{template "option" (dict "Name" "role" "Value" .ID "Checked" ($d.Grant.Has .ID) "Label" (label .Name) "Hint" .Description)}}{{end}}
+{{if .Admin}}{{template "app-admin" (dict "Value" "1" "Checked" $d.Grant.Admin)}}{{end}}</div></fieldset>
+<div class="mt-5 flex flex-wrap gap-2"><button class="button">Save roles</button>{{if .Admin}}<a class="button quiet" href="/admin/users/{{$p.ID}}">All apps of {{$p.Username}}</a>{{end}}</div></form></section>
+{{if or (and .Admin $p.Access.Allowed (not $p.Access.AuthAdmin)) (not $p.Access.All)}}{{if $p.Access.Allowed}}<section class="card p-5"><h2 class="card-title">Remove access</h2><p class="hint mb-4">Takes away everything they have in {{$app.Name}}. The account and its other apps stay.</p>
+<form method="post" action="{{$d.Back}}/{{$p.ID}}">{{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}<button class="button danger">Remove {{$p.Username}} from {{$app.Name}}</button></form></section>{{end}}{{end}}</div>
 {{end}}

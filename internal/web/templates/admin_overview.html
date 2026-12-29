@@ -1,15 +1,36 @@
-{{define "body"}}
-<dl class="stats">
-<div><dt>Active users</dt><dd>{{.Data.Stats.Users}}</dd></div>
-<div><dt>Disabled users</dt><dd>{{.Data.Stats.Disabled}}</dd></div>
-<div><dt>System admins</dt><dd>{{.Data.Stats.Admins}}</dd></div>
-<div><dt>Active sessions</dt><dd>{{.Data.Stats.Sessions}}</dd></div>
-<div><dt>Failed logins, 24 h</dt><dd>{{.Data.Stats.FailedToday}}</dd></div>
-</dl>
-<section><h2 id="failed">Recent failed logins</h2>
-{{if .Data.Failed}}<div class="table" role="region" aria-labelledby="failed" tabindex="0"><table>
-<thead><tr><th scope="col">User</th><th scope="col">When</th><th scope="col">IP</th><th scope="col">Reason</th></tr></thead>
-<tbody>{{range .Data.Failed}}<tr><th scope="row">{{.Target}}</th><td data-label="When" class="time">{{time .At}}</td><td data-label="IP">{{.IP}}</td><td data-label="Reason">{{.Details}}</td></tr>{{end}}</tbody>
-</table></div>{{else}}<p class="empty">None recorded.</p>{{end}}
-</section>
+{{define "lead"}}<p class="mt-1 text-sm text-muted">Who is here, what they use, and what needs you.</p>{{end}}
+{{define "actions"}}<div class="flex gap-2"><a class="button quiet" href="/admin/apps/new">Add an app</a><a class="button" href="/admin/users/new">New user</a></div>{{end}}
+{{define "body"}}{{$d := .Data}}{{$st := $d.Stats}}{{$c := $d.Chart}}
+<div class="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+<a class="card p-5 hover:border-accent" href="/admin/users"><span class="text-sm text-muted">Active users</span><span class="mt-1 block text-3xl font-semibold">{{$st.Users}}</span><span class="mt-1 block text-xs text-muted">{{plural $st.Admins "system admin" "system admins"}}, {{$st.Disabled}} disabled</span></a>
+<a class="card p-5 hover:border-accent" href="/admin/apps"><span class="text-sm text-muted">Protected apps</span><span class="mt-1 block text-3xl font-semibold">{{$d.AppCount}}</span><span class="mt-1 block text-xs text-muted">Each opens only with a role</span></a>
+<a class="card p-5 hover:border-accent" href="/admin/sessions"><span class="text-sm text-muted">Signed in now</span><span class="mt-1 block text-3xl font-semibold">{{$st.SignedIn}}</span><span class="mt-1 block text-xs text-muted">{{plural $st.Sessions "session" "sessions"}}</span></a>
+<a class="card p-5 hover:border-accent" href="/admin/audit?event=login_failed"><span class="text-sm text-muted">Failed logins, 24 h</span><span class="mt-1 block text-3xl font-semibold">{{$st.FailedToday}}</span><span class="mt-1 block text-xs text-muted">{{$st.FailedBefore}} the day before</span></a>
+</div>
+<div class="mb-6 grid gap-6 lg:grid-cols-5">
+<section class="card p-5 lg:col-span-3"><div class="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 class="card-title">Logins, last 14 days</h2>
+<p class="flex gap-4 text-xs text-muted"><span class="inline-flex items-center gap-1.5"><svg class="size-2.5" aria-hidden="true"><rect width="10" height="10" rx="3" class="fill-series-ok"/></svg>Signed in: {{$c.SumOK}}</span><span class="inline-flex items-center gap-1.5"><svg class="size-2.5" aria-hidden="true"><rect width="10" height="10" rx="3" class="fill-series-failed"/></svg>Failed: {{$c.SumFailed}}</span></p></div>
+<div class="flex gap-3" aria-hidden="true"><div class="flex h-32 flex-col justify-between text-right text-xs leading-none text-muted tabular-nums"><span class="-translate-y-1/2">{{$c.Top}}</span><span>{{$c.Half}}</span><span class="translate-y-1/2">0</span></div>
+<div class="relative min-w-0 flex-1"><div class="absolute inset-x-0 top-0 flex h-32 flex-col justify-between"><span class="border-t border-line"></span><span class="border-t border-line"></span><span class="border-t border-line"></span></div>
+<div class="relative flex">{{range $c.Bars}}<div class="group relative flex min-w-0 flex-1 flex-col items-center px-0.5 sm:px-1">
+<svg class="h-32 w-full max-w-6 overflow-hidden rounded-sm group-hover:opacity-80">{{if .FailH}}<rect width="100%" height="{{.FailH}}" y="{{.FailedY}}" rx="2" class="fill-series-failed"/>{{end}}{{if .OKH}}<rect width="100%" height="{{.OKH}}" y="{{.OKY}}" rx="2" class="fill-series-ok"/>{{end}}</svg>
+<span class="mt-2 text-xs text-muted tabular-nums">{{slice .Label 4 6}}</span>
+<span class="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 rounded-lg bg-ink px-3 py-2 text-xs whitespace-nowrap text-canvas shadow-lg group-hover:block"><b class="block font-semibold">{{.Label}}</b>{{.OK}} signed in<br>{{.Failed}} failed</span></div>{{end}}</div></div></div>
+<details class="mt-4 text-sm"><summary class="link w-fit text-xs">Show as a table</summary><table class="rows mt-2"><thead><tr><th scope="col">Day (UTC)</th><th scope="col">Signed in</th><th scope="col">Failed</th></tr></thead>
+<tbody>{{range $c.Bars}}<tr><th scope="row">{{.Label}}</th><td>{{.OK}}</td><td>{{.Failed}}</td></tr>{{end}}</tbody></table></details></section>
+<section class="card p-5 lg:col-span-2"><h2 class="card-title mb-3">Needs attention</h2>
+{{if $d.Todos}}<ul class="divide-y divide-line">{{range $d.Todos}}{{template "todo" .}}{{end}}</ul>{{with $d.More}}<details class="border-t border-line pt-3"><summary class="link w-fit text-sm">{{len .}} more</summary><ul class="divide-y divide-line">{{range .}}{{template "todo" .}}{{end}}</ul></details>{{end}}
+{{else}}<p class="text-sm text-muted">Nothing. Everyone can open an app, and every app has people.</p>{{end}}</section></div>
+<section class="card mb-6"><div class="flex items-center justify-between gap-3 px-5 py-4"><h2 class="card-title" id="apps">Apps</h2><a class="link text-sm" href="/admin/access">See who can open what</a></div>
+{{if $d.Apps}}<div class="relative overflow-x-auto" role="region" aria-labelledby="apps" tabindex="0"><table class="rows"><thead><tr><th scope="col">App</th><th scope="col">Can open it</th><th scope="col">Used it, 7 days</th><th scope="col">People a day, 14 days</th><th scope="col">Last opened</th></tr></thead>
+<tbody>{{range $d.Apps}}<tr><th scope="row"><a class="flex items-center gap-3 hover:text-accent-ink" href="/admin/apps/{{.App.Key}}/people"><span class="avatar app" aria-hidden="true">{{initial .App.Name}}</span>{{.App.Name}}</a></th>
+<td class="whitespace-nowrap">{{.People}} of {{$st.Users}} users<svg class="mt-1.5 block h-1.5 w-28 rounded-full bg-accent-soft" aria-hidden="true"><rect width="{{.Percent}}%" height="6" rx="3" class="fill-accent"/></svg></td>
+<td>{{plural .Usage.Week "person" "people"}}</td><td>{{template "spark" .}}</td><td class="text-muted">{{template "ago" .Usage.Last}}</td></tr>{{end}}</tbody></table></div>{{template "pages" $d.Pages}}
+{{else}}<p class="px-5 pb-5 text-sm text-muted">No apps yet. <a class="link" href="/admin/apps/new">Add the first one</a>.</p>{{end}}</section>
+<div class="grid items-start gap-6 lg:grid-cols-2">
+<section class="card p-5"><div class="mb-3 flex items-center justify-between"><h2 class="card-title">Recent changes</h2><a class="link text-sm" href="/admin/audit">Audit log</a></div>
+{{if $d.Changes}}<ul class="divide-y divide-line text-sm">{{range $d.Changes}}<li class="flex items-baseline justify-between gap-4 py-2.5"><span class="min-w-0 wrap-anywhere"><span class="font-medium">{{eventLabel .Name}}</span>{{if and .Target (ne .Target .Actor)}} {{.Target}}{{end}} <span class="text-muted">by {{.Actor}}</span></span><span class="shrink-0 text-xs text-muted">{{template "ago" .At}}</span></li>{{end}}</ul>{{else}}<p class="text-sm text-muted">None recorded.</p>{{end}}</section>
+<section class="card p-5"><div class="mb-3 flex items-center justify-between"><h2 class="card-title">Recent failed logins</h2><a class="link text-sm" href="/admin/audit?event=login_failed">All</a></div>
+{{if $d.Failed}}<ul class="divide-y divide-line text-sm">{{range $d.Failed}}<li class="flex items-baseline justify-between gap-4 py-2.5"><span class="min-w-0 wrap-anywhere"><span class="font-medium">{{.Target}}</span> <span class="text-muted">{{.Details}}, from {{.IP}}</span></span><span class="shrink-0 text-xs text-muted">{{template "ago" .At}}</span></li>{{end}}</ul>{{else}}<p class="text-sm text-muted">None recorded.</p>{{end}}</section></div>
 {{end}}
+{{define "todo"}}<li class="flex items-center justify-between gap-4 py-3 text-sm"><span class="flex min-w-0 items-start gap-2.5"><span class="badge {{.Tone}} mt-0.5 px-1.5" aria-hidden="true">{{if eq .Tone "info"}}i{{else}}!{{end}}</span>{{.Text}}</span><a class="link shrink-0" href="{{.Link}}">{{.Action}}</a></li>{{end}}

@@ -27,7 +27,9 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	get := func(p string, h handler) { mux.HandleFunc("GET "+p, s.signedIn(s.admin(h))) }
 	post := func(p string, h handler) { mux.HandleFunc("POST "+p, s.signedIn(s.admin(s.recent(h)))) }
 	get("/admin", s.adminOverview)
+	get("/admin/access", s.adminAccess)
 	get("/admin/users", s.adminUsers)
+	get("/admin/users/new", s.adminNewUser)
 	post("/admin/users", s.adminCreateUser)
 	get("/admin/users/{id}", s.withUser(s.adminUser))
 	get("/admin/users/{id}/delete", s.withUser(s.adminDeletePage))
@@ -144,17 +146,45 @@ func (s *Server) problem(w http.ResponseWriter, r *http.Request, sess *store.Ses
 	s.render(w, r, status, "message", page{Title: "Not done", User: &sess.User, Data: msg})
 }
 
-func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	stats, err := s.st.Stats()
-	failed, err2 := s.st.AuditLog(store.AuditFilter{Event: "login_failed", Limit: 10})
-	s.adminPage(w, r, sess, "admin_overview", "Overview", "overview",
-		map[string]any{"Stats": stats, "Failed": failed}, errors.Join(err, err2))
+// userRow is one line of the list of users.
+type userRow struct {
+	store.User
+	Reach []cell
+	Login int64
 }
 
+// adminUsers lists users. "show" picks those that need something.
 func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	q := r.FormValue("q")
-	users, err := s.st.Users(q)
-	s.adminPage(w, r, sess, "admin_users", "Users", "users", map[string]any{"Users": users, "Query": q}, err)
+	q, show := store.NormalizeUsername(r.FormValue("q")), r.FormValue("show")
+	d, err := s.directory()
+	logins, err2 := s.st.LastLogins()
+	now := s.st.Now().Unix()
+	var rows []userRow
+	for _, u := range d.users {
+		row := userRow{u, d.reach(u), logins[u.ID]}
+		match := true
+		switch show {
+		case "admins":
+			match = u.AuthAdmin
+		case "closed":
+			match = !u.Disabled && len(row.Reach) == 0
+		case "expired":
+			match = !u.Disabled && u.MustChange && u.TempExpires <= now
+		case "disabled":
+			match = u.Disabled
+		}
+		if match && strings.Contains(u.Username, q) {
+			rows = append(rows, row)
+		}
+	}
+	rows, pages := paginate(r, rows, pageSize)
+	s.adminPage(w, r, sess, "admin_users", "Users", "users", map[string]any{"Users": rows, "Pages": pages, "Query": q, "Show": show,
+		"Now": now, "AppCount": len(d.apps)}, errors.Join(err, err2))
+}
+
+func (s *Server) adminNewUser(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	apps, err := s.userApps(0)
+	s.adminPage(w, r, sess, "admin_user_new", "New user", "users", map[string]any{"Apps": apps}, err)
 }
 
 func tempPassword(ctx context.Context) (plain, hash string, err error) {
@@ -183,6 +213,14 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request, sess *s
 		return
 	}
 	s.audit(r, sess.User.Username, "user_created", username, "")
+	if r.PostForm.Has("role") || r.PostForm.Has("app_admin") {
+		detail, err := s.saveGrants(id, r.PostForm)
+		if err != nil {
+			s.problem(w, r, sess, err)
+			return
+		}
+		s.audit(r, sess.User.Username, "roles_changed", username, detail)
+	}
 	s.showTemp(w, r, sess, id, username, plain)
 }
 
@@ -222,31 +260,42 @@ func (s *Server) groups(all []store.Role) []roleGroup {
 		}
 		out = append(out, g)
 	}
-	add("", "Shared roles, available in every app")
+	add("", "Every app")
 	for _, a := range s.cfg().Apps {
-		add(a.Key, "Roles only in "+a.Name)
+		add(a.Key, a.Name)
 	}
 	return out
 }
 
 // userApp is one app on a user's page.
 type userApp struct {
-	App    config.App
-	Grant  store.Grant
-	Roles  []store.Role
-	Access store.Access
+	App   config.App
+	Cell  cell
+	Grant store.Grant
+	Roles []store.Role
+	Last  int64
 }
 
+// userApps lists every app with what the user has there. User 0 has nothing.
 func (s *Server) userApps(userID int64) ([]userApp, error) {
+	visits, err := s.st.LastVisits(userID)
+	if err != nil {
+		return nil, err
+	}
 	var out []userApp
 	for _, a := range s.cfg().Apps {
 		roles, err1 := s.st.AppRoles(a.Key)
 		g, err2 := s.st.Grant(userID, a.Key)
-		access, err3 := s.st.Access(userID, a.Key)
-		if err := errors.Join(err1, err2, err3); err != nil {
+		if err := errors.Join(err1, err2); err != nil {
 			return nil, err
 		}
-		out = append(out, userApp{App: a, Grant: g, Roles: roles, Access: access})
+		c := cell{App: a, AppAdmin: g.Admin}
+		for _, role := range roles {
+			if g.Has(role.ID) {
+				c.Roles = append(c.Roles, role.Name)
+			}
+		}
+		out = append(out, userApp{App: a, Cell: c, Grant: g, Roles: roles, Last: visits[a.Key]})
 	}
 	return out, nil
 }
@@ -254,8 +303,18 @@ func (s *Server) userApps(userID int64) ([]userApp, error) {
 func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
 	apps, err1 := s.userApps(u.ID)
 	sessions, err2 := s.st.Sessions(u.ID)
+	for i := range apps {
+		apps[i].Cell.System = u.AuthAdmin
+	}
+	open := 0
+	for _, a := range apps {
+		if a.Cell.Allowed() && !u.Disabled {
+			open++
+		}
+	}
+	count := len(sessions)
 	s.adminPage(w, r, sess, "admin_user", u.Username, "users",
-		map[string]any{"U": u, "Apps": apps, "Sessions": sessions}, errors.Join(err1, err2))
+		map[string]any{"U": u, "Apps": apps, "Open": open, "Sessions": sessions[:min(5, count)], "SessionCount": count}, errors.Join(err1, err2))
 }
 
 func (s *Server) adminDeletePage(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
@@ -309,6 +368,13 @@ func (s *Server) adminUserAction(w http.ResponseWriter, r *http.Request, sess *s
 	redirect(w, r, back+"?ok="+ok)
 }
 
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
 // label is how people read a role name: "report-reader" is "Report reader".
 func label(name string) string {
 	name = strings.ReplaceAll(name, "-", " ")
@@ -353,9 +419,12 @@ func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
 }
 
 func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	list, err := s.st.Sessions(0)
+	all, err := s.st.Sessions(0)
+	q := store.NormalizeUsername(r.FormValue("q"))
+	all = slices.DeleteFunc(all, func(v store.Session) bool { return !strings.Contains(v.User.Username, q) })
+	list, pages := paginate(r, all, pageSize)
 	s.adminPage(w, r, sess, "admin_sessions", "Sessions", "sessions",
-		map[string]any{"Sessions": list, "Current": sess.ID}, err)
+		map[string]any{"Sessions": list, "Pages": pages, "Query": q, "Current": sess.ID}, err)
 }
 
 func (s *Server) adminEndSession(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -377,9 +446,9 @@ func (s *Server) adminEndAll(w http.ResponseWriter, r *http.Request, sess *store
 }
 
 func (s *Server) adminRoles(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	all, err := s.st.Roles()
+	d, err := s.directory()
 	s.adminPage(w, r, sess, "admin_roles", "Roles", "roles",
-		map[string]any{"Groups": s.groups(all), "Apps": s.cfg().Apps}, err)
+		map[string]any{"Groups": s.groups(d.roles), "Apps": d.apps}, err)
 }
 
 func (s *Server) adminCreateRole(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -426,17 +495,40 @@ func (s *Server) adminRole(w http.ResponseWriter, r *http.Request, sess *store.S
 	s.rolePage(w, r, sess, role, err, fmt.Sprintf("/admin/roles/%d", role.ID), "")
 }
 
+// roleUse counts who has a role in one app.
+type roleUse struct {
+	Name, Link string
+	Count      int
+}
+
 func (s *Server) rolePage(w http.ResponseWriter, r *http.Request, sess *store.Session, role store.Role, err error, base, app string) {
 	if err != nil {
 		s.problem(w, r, sess, err)
 		return
 	}
 	holders, err := s.st.RoleHolders(role.ID)
-	if app != "" { // who has the role elsewhere is not this app's business
-		holders = slices.DeleteFunc(holders, func(h store.Holder) bool { return h.App != app })
+	var uses []roleUse
+	total := 0
+	for _, a := range s.cfg().Apps {
+		// Who has the role elsewhere is not this app's business.
+		if app != "" && a.Key != app || role.App != "" && a.Key != role.App {
+			continue
+		}
+		u := roleUse{Name: a.Name, Link: fmt.Sprintf("%s?role=%d", peopleURL(a), role.ID)}
+		for _, h := range holders {
+			if h.App == a.Key {
+				u.Count++
+			}
+		}
+		total += u.Count
+		uses = append(uses, u)
 	}
-	s.adminPage(w, r, sess, "admin_role", "Role "+label(role.Name), "roles",
-		map[string]any{"Role": role, "Holders": holders, "Base": base, "InApp": app}, err)
+	section := "roles"
+	if app != "" {
+		section = "apps"
+	}
+	s.adminPage(w, r, sess, "admin_role", label(role.Name), section,
+		map[string]any{"Role": role, "Uses": uses, "Total": total, "Base": base, "InApp": s.cfg().App(app)}, err)
 }
 
 func (s *Server) adminRoleAction(w http.ResponseWriter, r *http.Request, sess *store.Session) {

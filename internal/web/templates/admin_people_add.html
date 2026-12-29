@@ -1,0 +1,10 @@
+{{define "crumb"}}{{template "up" (dict "Href" (printf "/admin/apps/%s/people" .Data.App.Key) "Text" .Data.App.Name)}}{{end}}
+{{define "body"}}{{$d := .Data}}<form method="post" action="/admin/apps/{{$d.App.Key}}/people" class="max-w-3xl space-y-6">
+<section class="card p-5"><h2 class="card-title mb-4">1. Who?</h2>
+{{if $d.Offered}}<fieldset class="mb-4"><legend class="label">Users who cannot open it yet</legend><div class="grid max-h-72 gap-2 overflow-y-auto p-1 sm:grid-cols-3">{{range $d.Offered}}<label class="option items-center py-2"><input class="mt-0" type="checkbox" name="username" value="{{.Username}}"><span class="min-w-0 truncate">{{.Username}}</span></label>{{end}}</div></fieldset>{{end}}
+<label class="label" for="username">{{if $d.Offered}}Or type usernames{{else}}Usernames{{end}}</label>
+<input class="input" id="username" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="username-hint"{{if not .Admin}} required{{end}}>
+<p class="hint" id="username-hint">{{if $d.More}}Only the first users are listed above. {{end}}Exact names of existing accounts, separated by commas or spaces. {{if .Admin}}<a class="link" href="/admin/users/new">Create an account</a>{{else}}System admins create accounts.{{end}}</p></section>
+<section class="card p-5"><fieldset><legend class="card-title mb-4">2. With which roles?</legend><div class="grid gap-2 sm:grid-cols-2">{{range $d.Roles}}{{template "option" (dict "Name" "role" "Value" .ID "Label" (label .Name) "Hint" .Description)}}{{else}}<p class="text-sm text-muted">No roles.</p>{{end}}</div></fieldset></section>
+<button class="button">Give access</button></form>
+{{end}}

@@ -1,25 +1,26 @@
+{{define "crumb"}}{{template "up" (dict "Href" "/admin/apps" "Text" "Apps")}}{{end}}
+{{define "lead"}}{{if not .Data.New}}{{template "app-lead" .Data.App}}{{end}}{{end}}
 {{define "body"}}{{$f := .Data.Form}}
-{{if not .Data.New}}{{template "sync" .Data.Sync}}<p><a href="{{url .Data.App}}/">{{url .Data.App}}</a> leads to {{.Data.App.Upstream}}</p>
-<p><a class="button quiet" href="/admin/apps/{{.Data.App.Key}}/people">People and roles</a></p>{{end}}
-<section class="wide"><form method="post" action="/admin/apps{{if not .Data.New}}/{{$f.Key}}{{end}}">
-<div class="field"><label for="name">App name</label><input id="name" name="name" maxlength="80" value="{{$f.Name}}" autocomplete="off" placeholder="app1" aria-describedby="name-hint" required>
+{{if not .Data.New}}{{template "app-tabs" (dict "App" .Data.App "Tab" "settings" "Admin" .Admin)}}{{template "sync" .Data.Sync}}{{end}}
+<form method="post" action="/admin/apps{{if not .Data.New}}/{{$f.Key}}{{end}}" class="card max-w-3xl space-y-5 p-6">
+<div><label class="label" for="name">App name</label><input class="input" id="name" name="name" maxlength="80" value="{{$f.Name}}" autocomplete="off" placeholder="app1" aria-describedby="name-hint" required>
 <p class="hint" id="name-hint">{{if .Data.New}}Also becomes the address: app1 opens at {{.Data.Origin}}/app1{{else}}Changing the name keeps the address.{{end}}</p></div>
-<div class="field"><label for="local">Local address</label><input id="local" name="local" value="{{$f.Local}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="http://localhost:8765" aria-describedby="local-hint" required>
+<div><label class="label" for="local">Local address</label><input class="input" id="local" name="local" value="{{$f.Local}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="http://localhost:8765" aria-describedby="local-hint" required>
 <p class="hint" id="local-hint">Where the app runs on this server. A port alone is enough. Start the app yourself, listening on localhost only, so that nobody can go around the login.</p></div>
-<details{{if or .Error (not .Data.New)}} open{{end}}><summary>More settings</summary><div>
-<div class="row">
-<div class="field"><label for="path">Path on {{.Data.Origin}}</label><input id="path" name="path" value="{{$f.Path}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>
-{{if or .Data.Domain $f.Host}}<div class="field"><label for="host">Or a hostname of its own</label><input id="host" name="host" value="{{$f.Host}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="app1.example.com"></div>{{end}}
-{{if .Data.New}}<div class="field"><label for="key">Key for its roles</label><input id="key" name="key" maxlength="32" value="{{$f.Key}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>{{end}}</div>
-<label class="check"><input type="checkbox" name="pass_cookies" value="1"{{if $f.PassCookies}} checked{{end}}><span>The app uses cookies of its own <span class="muted">for its sessions, forms or preferences</span></span></label>
-<label class="check"><input type="checkbox" name="keep_path" value="1"{{if $f.KeepPath}} checked{{end}}><span>Keep the path in requests <span class="muted">if the app has a "base path" setting that needs it</span></span></label>
-<div class="row"><div class="field"><label for="max_body_mb">Largest upload in MB</label><input id="max_body_mb" name="max_body_mb" inputmode="numeric" value="{{$f.MaxBodyMB}}" autocomplete="off"></div>
-<div class="field"><label for="upstream_host">Host header (optional)</label><input id="upstream_host" name="upstream_host" value="{{$f.UpstreamHost}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="localhost"></div></div>
-<label for="rules">Parts that need a certain role</label><textarea id="rules" name="rules" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="/settings manager,admin" aria-describedby="rules-hint">{{$f.Rules}}</textarea>
-<p class="hint" id="rules-hint">One path per line, then the roles that may open it.</p>
+<details class="group rounded-xl border border-line"{{if or .Error (not .Data.New)}} open{{end}}><summary class="flex items-center justify-between rounded-xl px-4 py-3 text-sm font-medium hover:bg-sunken">More settings<span class="text-muted transition-transform group-open:rotate-180">{{template "icon" "down"}}</span></summary><div class="space-y-5 p-4">
+<div class="grid items-end gap-4 sm:grid-cols-2">
+<div><label class="label" for="path">Path on {{.Data.Origin}}</label><input class="input" id="path" name="path" value="{{$f.Path}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>
+{{if or .Data.Domain $f.Host}}<div><label class="label" for="host">Or a hostname of its own</label><input class="input" id="host" name="host" value="{{$f.Host}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="app1.example.com"></div>{{end}}
+{{if .Data.New}}<div><label class="label" for="key">Key for its roles</label><input class="input" id="key" name="key" maxlength="32" value="{{$f.Key}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="From the name"></div>{{end}}</div>
+<div class="grid gap-2 sm:grid-cols-2">{{template "option" (dict "Name" "pass_cookies" "Value" "1" "Checked" $f.PassCookies "Label" "The app uses cookies of its own" "Hint" "For its sessions, forms or preferences.")}}
+{{template "option" (dict "Name" "keep_path" "Value" "1" "Checked" $f.KeepPath "Label" "Keep the path in requests" "Hint" "If the app has a \"base path\" setting that needs it.")}}</div>
+<div class="grid items-end gap-4 sm:grid-cols-2"><div><label class="label" for="max_body_mb">Largest upload in MB</label><input class="input" id="max_body_mb" name="max_body_mb" inputmode="numeric" value="{{$f.MaxBodyMB}}" autocomplete="off"></div>
+<div><label class="label" for="upstream_host">Host header (optional)</label><input class="input" id="upstream_host" name="upstream_host" value="{{$f.UpstreamHost}}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="localhost"></div></div>
+<div><label class="label" for="rules">Parts that need a certain role</label><textarea class="input min-h-20 font-mono" id="rules" name="rules" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="/settings manager,admin" aria-describedby="rules-hint">{{$f.Rules}}</textarea>
+<p class="hint" id="rules-hint">One path per line, then the roles that may open it.</p></div>
 </div></details>
-<button>{{if .Data.New}}Add app{{else}}Save app{{end}}</button>
-</form></section>
-{{if not .Data.New}}<section class="wide"><h2>Remove this app</h2><p>Its address stops working. The app itself keeps running, and its roles and people are kept in case you add it again.</p>
-<form method="post" action="/admin/apps/{{$f.Key}}/delete"><button class="danger">Remove {{.Data.App.Name}}</button></form></section>{{end}}
+<button class="button">{{if .Data.New}}Add app{{else}}Save app{{end}}</button>
+</form>
+{{if not .Data.New}}<section class="card mt-6 max-w-3xl p-6"><h2 class="card-title">Remove this app</h2><p class="hint mb-4">Its address stops working. The app itself keeps running, and its roles and people are kept in case you add it again.</p>
+<form method="post" action="/admin/apps/{{$f.Key}}/delete"><button class="button danger">Remove {{.Data.App.Name}}</button></form></section>{{end}}
 {{end}}

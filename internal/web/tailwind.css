@@ -1,0 +1,95 @@
+/* Source of style.css. After changing this file or a template:
+   npm ci && npm run css   (see .claude/skills/central-auth-run/SKILL.md) */
+@import "tailwindcss" source(none);
+@source "./templates/*.html";
+
+:root {
+  color-scheme: light dark;
+  --canvas: #f5f6fa; --panel: #fff; --sunken: #f3f4f8; --ink: #161a26; --muted: #5a6275;
+  --line: #e3e6ee; --field: #858da0;
+  --accent: #4f46e5; --accent-hover: #4338ca; --accent-soft: #eef0fe; --accent-ink: #4338ca; --on-accent: #fff;
+  --danger: #b4232c; --danger-soft: #fdecec; --ok: #14693f; --ok-soft: #e2f5ea; --warn: #855000; --warn-soft: #fdf1d8;
+  --series-ok: #4f46e5; --series-failed: #e0632f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0d1118; --panel: #151a23; --sunken: #1c2330; --ink: #e8ebf3; --muted: #a2abbd;
+    --line: #283042; --field: #6f7a90;
+    --accent: #a5abff; --accent-hover: #c0c4ff; --accent-soft: #252a4a; --accent-ink: #b9beff; --on-accent: #12142b;
+    --danger: #ff9c9c; --danger-soft: #3b1f25; --ok: #86dbab; --ok-soft: #16342a; --warn: #f2c572; --warn-soft: #382c15;
+    --series-ok: #7c83f7; --series-failed: #d9622f;
+  }
+}
+@theme inline {
+  --color-canvas: var(--canvas); --color-panel: var(--panel); --color-sunken: var(--sunken);
+  --color-ink: var(--ink); --color-muted: var(--muted); --color-line: var(--line); --color-field: var(--field);
+  --color-accent: var(--accent); --color-accent-hover: var(--accent-hover); --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink); --color-on-accent: var(--on-accent);
+  --color-danger: var(--danger); --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok); --color-ok-soft: var(--ok-soft); --color-warn: var(--warn); --color-warn-soft: var(--warn-soft);
+  --color-series-ok: var(--series-ok); --color-series-failed: var(--series-failed);
+}
+
+@layer base {
+  body { @apply bg-canvas text-ink min-h-screen antialiased; accent-color: var(--accent); }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  button, summary, label:has(input[type=checkbox]) { cursor: pointer; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  code { @apply font-mono text-[.9em] wrap-anywhere; }
+}
+
+@layer components {
+  .card { @apply bg-panel border border-line rounded-2xl shadow-xs; }
+  .card-title { @apply text-base font-semibold; }
+  .link { @apply text-accent-ink font-medium underline-offset-4 hover:underline; }
+
+  .button { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-transparent bg-accent text-on-accent px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors hover:bg-accent-hover; }
+  .button.quiet { @apply bg-panel text-ink border-line shadow-xs hover:bg-sunken hover:border-field; }
+  .button.danger { @apply bg-panel text-danger border-line shadow-xs hover:bg-danger-soft hover:border-danger; }
+  .button.small { @apply px-3 py-1.5 text-xs; }
+
+  .label { @apply block text-sm font-medium mb-1.5; }
+  .input { @apply block w-full min-h-10 rounded-lg border border-field bg-panel px-3 py-2 text-base sm:text-sm placeholder:text-muted hover:border-accent; }
+  .input:focus-visible { @apply outline-offset-0 border-accent; }
+  .hint { @apply text-sm text-muted mt-1.5; }
+
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap bg-sunken text-ink ring-1 ring-inset ring-line; }
+  .badge.ok { @apply bg-ok-soft text-ok ring-0; }
+  .badge.warn { @apply bg-warn-soft text-warn ring-0; }
+  .badge.bad { @apply bg-danger-soft text-danger ring-0; }
+  .badge.info { @apply bg-accent-soft text-accent-ink ring-0; }
+
+  .notice, .error { @apply rounded-xl px-4 py-3 mb-5 text-sm font-medium bg-ok-soft text-ok; }
+  .notice.warn { @apply bg-warn-soft text-warn; }
+  .error { @apply bg-danger-soft text-danger; }
+
+  .avatar { @apply inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-ink text-sm font-semibold; }
+  .avatar.app { @apply rounded-xl; }
+
+  .navlink { @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-muted whitespace-nowrap transition-colors hover:bg-sunken hover:text-ink; }
+  .navlink[aria-current] { @apply bg-accent-soft text-accent-ink; }
+  .tab { @apply -mb-px border-b-2 border-transparent px-1 pb-3 text-sm font-medium text-muted whitespace-nowrap hover:text-ink hover:border-field; }
+  .tab[aria-current] { @apply border-accent text-accent-ink; }
+
+  .rows { @apply w-full text-sm; }
+  .rows th, .rows td { @apply px-5 py-3 text-left align-middle; }
+  .rows thead th { @apply py-2.5 text-xs font-medium text-muted whitespace-nowrap border-b border-line; }
+  .rows tbody tr { @apply border-b border-line last:border-0 hover:bg-sunken/60; }
+  .rows tbody th { @apply font-medium; }
+
+  /* A role to tick, with what it allows */
+  .option { @apply flex items-start gap-3 rounded-xl border border-line bg-panel p-3 text-sm transition-colors hover:border-field; }
+  .option:has(:checked) { @apply border-accent bg-accent-soft; }
+  .option input { @apply mt-0.5 size-4 shrink-0; }
+
+  /* Opened by a button with popovertarget, which needs no script */
+  .dialog { @apply m-auto rounded-2xl border border-line bg-panel w-[min(32rem,calc(100vw-2rem))] p-6 text-ink shadow-2xl; }
+  .dialog::backdrop { background: rgb(10 12 20 / .5); }
+
+  .secret { @apply select-all wrap-anywhere rounded-xl border border-dashed border-field bg-sunken p-4 font-mono text-xl font-semibold; }
+  @media (forced-colors: active) {
+    .badge, .avatar { border: 1px solid CanvasText; }
+    .fill-series-ok, .fill-series-failed, .fill-accent { fill: CanvasText; }
+  }
+}

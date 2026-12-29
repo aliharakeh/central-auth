@@ -396,12 +396,13 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
 ## 5. Give people access
 
 Only system admins can open the new app yet. They have every role in every app. A
-system admin opens `https://AUTH_HOST/admin`, then Users, then a user, and ticks what
-that user is in this app:
+system admin opens `https://AUTH_HOST/admin`, then Apps, this app, "Add people", and
+ticks people and roles. "Access" shows everyone against every app and changes one
+person in one app:
 
 - **Shared roles**, `viewer`, `editor` and `manager` to begin with. They count only in the app where they are ticked.
-- **App roles**, which exist in this app only. Create them on the app's page, "People and roles".
-- Then open "People and roles" of the app and check the hint of each role. It should say in plain words what the role allows in this app, because that is what people see.
+- **App roles**, which exist in this app only. Create them on the app's page, tab "Roles".
+- Check the hint of each role on that tab. It should say in plain words what the role allows in this app, because that is what people see.
 - **App admin**: has every role in this app, lets existing users into it, gives and takes their roles, and creates app roles. They cannot create accounts, appoint other administrators, or see other apps.
 
 An app admin does this from the start page, "People and roles" next to the app.
