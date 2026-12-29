@@ -33,6 +33,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	post("/admin/users", s.adminCreateUser)
 	get("/admin/users/{id}", s.withUser(s.adminUser))
 	get("/admin/users/{id}/delete", s.withUser(s.adminDeletePage))
+	get("/admin/users/{id}/add", s.withUser(s.addAppPage))
+	post("/admin/users/{id}/add", s.withUser(s.addApp))
 	post("/admin/users/{id}/{action}", s.withUser(s.adminUserAction))
 	get("/admin/sessions", s.adminSessions)
 	post("/admin/sessions/end-all", s.adminEndAll)
@@ -119,12 +121,17 @@ var notices = map[string]string{
 }
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request, sess *store.Session, name, title, section string, data any, err error) {
+	s.modalPage(w, r, sess, http.StatusOK, name, title, section, data, nil, err)
+}
+
+// modalPage is adminPage with a dialog over it, unless m is nil.
+func (s *Server) modalPage(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, name, title, section string, data any, m *modal, err error) {
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, name, page{Title: title, Section: section, User: &sess.User,
-		Notice: notices[r.URL.Query().Get("ok")], Data: data})
+	s.render(w, r, status, name, page{Title: title, Section: section, User: &sess.User,
+		Notice: notices[r.URL.Query().Get("ok")], Data: data, Modal: m})
 }
 
 // problem shows expected errors to the admin and hides unexpected ones.
@@ -180,11 +187,6 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request, sess *store.
 	rows, pages := paginate(r, rows, pageSize)
 	s.adminPage(w, r, sess, "admin_users", "Users", "users", map[string]any{"Users": rows, "Pages": pages, "Query": q, "Show": show,
 		"Now": now, "AppCount": len(d.apps)}, errors.Join(err, err2))
-}
-
-func (s *Server) adminNewUser(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	apps, err := s.userApps(0)
-	s.adminPage(w, r, sess, "admin_user_new", "New user", "users", map[string]any{"Apps": apps}, err)
 }
 
 func tempPassword(ctx context.Context) (plain, hash string, err error) {
@@ -276,6 +278,20 @@ type userApp struct {
 	Last  int64
 }
 
+// Given reports whether the user was given anything in the app. A system
+// admin can open it even without.
+func (a userApp) Given() bool { return a.Grant.Admin || len(a.Grant.RoleIDs) > 0 }
+
+// give shows the grant instead of what is stored.
+func (a *userApp) give(g store.Grant) {
+	a.Grant, a.Cell = g, cell{App: a.App, AppAdmin: g.Admin}
+	for _, role := range a.Roles {
+		if g.Has(role.ID) {
+			a.Cell.Roles = append(a.Cell.Roles, role.Name)
+		}
+	}
+}
+
 // userApps lists every app with what the user has there. User 0 has nothing.
 func (s *Server) userApps(userID int64) ([]userApp, error) {
 	visits, err := s.st.LastVisits(userID)
@@ -289,18 +305,18 @@ func (s *Server) userApps(userID int64) ([]userApp, error) {
 		if err := errors.Join(err1, err2); err != nil {
 			return nil, err
 		}
-		c := cell{App: a, AppAdmin: g.Admin}
-		for _, role := range roles {
-			if g.Has(role.ID) {
-				c.Roles = append(c.Roles, role.Name)
-			}
-		}
-		out = append(out, userApp{App: a, Cell: c, Grant: g, Roles: roles, Last: visits[a.Key]})
+		row := userApp{App: a, Roles: roles, Last: visits[a.Key]}
+		row.give(g)
+		out = append(out, row)
 	}
 	return out, nil
 }
 
 func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
+	s.userPage(w, r, sess, http.StatusOK, u, nil)
+}
+
+func (s *Server) userPage(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, u *store.User, m *modal) {
 	apps, err1 := s.userApps(u.ID)
 	sessions, err2 := s.st.Sessions(u.ID)
 	for i := range apps {
@@ -312,9 +328,11 @@ func (s *Server) adminUser(w http.ResponseWriter, r *http.Request, sess *store.S
 			open++
 		}
 	}
+	total := len(apps)
+	apps = slices.DeleteFunc(apps, func(a userApp) bool { return !a.Given() })
 	count := len(sessions)
-	s.adminPage(w, r, sess, "admin_user", u.Username, "users",
-		map[string]any{"U": u, "Apps": apps, "Open": open, "Sessions": sessions[:min(5, count)], "SessionCount": count}, errors.Join(err1, err2))
+	s.modalPage(w, r, sess, status, "admin_user", u.Username, "users",
+		map[string]any{"U": u, "Apps": apps, "Total": total, "Open": open, "Sessions": sessions[:min(5, count)], "SessionCount": count}, m, errors.Join(err1, err2))
 }
 
 func (s *Server) adminDeletePage(w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
@@ -388,11 +406,31 @@ func roleLabel(r store.Role) string {
 	return r.App + ":" + r.Name
 }
 
+// formGrant reads what was ticked for one app, in a form that has several.
+func formGrant(a config.App, can []store.Role, form url.Values) (store.Grant, []string) {
+	var ticked []string
+	for _, v := range form["role"] {
+		if id, ok := strings.CutPrefix(v, a.Key+":"); ok {
+			ticked = append(ticked, id)
+		}
+	}
+	ids, names := picked(can, ticked)
+	g := store.Grant{App: a.Key, RoleIDs: ids, Admin: slices.Contains(form["app_admin"], a.Key)}
+	if g.Admin {
+		names = append(names, "(app admin)")
+	}
+	return g, names
+}
+
 // saveGrants stores the roles ticked on a user's page. The form names each app
-// it showed, so an app that was added in the meantime is left alone.
+// it showed, so an app that was added in the meantime is left alone. "drop"
+// takes away everything in one app and leaves the rest of the form unsaved.
 func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
 	var grants []store.Grant
 	var now []string
+	if form.Has("drop") {
+		form = url.Values{"app": form["drop"]}
+	}
 	for _, a := range s.cfg().Apps {
 		if !slices.Contains(form["app"], a.Key) {
 			continue
@@ -401,17 +439,7 @@ func (s *Server) saveGrants(userID int64, form url.Values) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		var ticked []string
-		for _, v := range form["role"] {
-			if id, ok := strings.CutPrefix(v, a.Key+":"); ok {
-				ticked = append(ticked, id)
-			}
-		}
-		ids, names := picked(can, ticked)
-		g := store.Grant{App: a.Key, RoleIDs: ids, Admin: slices.Contains(form["app_admin"], a.Key)}
-		if g.Admin {
-			names = append(names, "(app admin)")
-		}
+		g, names := formGrant(a, can, form)
 		grants = append(grants, g)
 		now = append(now, a.Key+" now: "+orNone(names))
 	}

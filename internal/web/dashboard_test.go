@@ -172,3 +172,113 @@ func TestLoginChart(t *testing.T) {
 		}
 	}
 }
+
+func TestAddAppToUser(t *testing.T) {
+	e := setup(t)
+	e.user("boss", true)
+	lina := e.user("lina", false, "one:viewer")
+	b := e.browser()
+	b.login("boss", goodPassword)
+	viewer, editor := e.roleID("", "viewer"), e.roleID("", "editor")
+	page := auth + "/admin/users/" + strconv.FormatInt(lina.ID, 10)
+	has := func(what, body, s string, exp bool) { t.Helper(); want(t, what, strings.Contains(body, s), exp) }
+
+	body := b.get(page).body
+	has("shows her app", body, `name="app" value="one"`, true)
+	has("not the others", body, `name="app" value="two"`, false)
+	body = b.get(page + "/add").body
+	has("offers the other app", body, `name="pick" value="two"`, true)
+	has("not the one she has", body, `name="pick" value="one"`, false)
+	has("page behind is inert", body, "<header inert", true)
+	has("search without a match", b.get(page+"/add?find=zzz").body, "No app matches", true)
+	has("search picks a single match", b.get(page+"/add?find=TW").body, `value="two" checked`, true)
+
+	want(t, "no app", b.post(page+"/add", "role", "two:"+viewer).StatusCode, 422)
+	want(t, "unknown app", b.post(page+"/add", "pick", "nope", "role", "nope:"+viewer).StatusCode, 422)
+	want(t, "role of an app that is not picked", b.post(page+"/add", "pick", "two", "role", "one:"+editor).StatusCode, 422)
+	want(t, "added", b.post(page+"/add", "pick", "two", "role", "two:"+viewer, "role", "one:"+editor).loc, page+"?ok=saved")
+	want(t, "same role and one more", b.post(page+"/add", "pick", "two", "role", "two:"+viewer, "role", "two:"+editor).StatusCode, 303)
+	g, _ := e.st.Grant(lina.ID, "two")
+	want(t, "both roles in two", len(g.RoleIDs), 2)
+	g, _ = e.st.Grant(lina.ID, "one")
+	want(t, "one is unchanged", len(g.RoleIDs) == 1 && strconv.FormatInt(g.RoleIDs[0], 10) == viewer, true)
+
+	want(t, "removed", b.post(page+"/roles", "app", "one", "role", "one:"+editor, "app", "two", "role", "two:"+viewer, "drop", "two").StatusCode, 303)
+	a1, _ := e.st.Access(lina.ID, "one")
+	a2, _ := e.st.Access(lina.ID, "two")
+	want(t, "only from two", strings.Join(a1.Roles(), " ")+"/"+strings.Join(a2.Roles(), " "), "viewer/")
+}
+
+func TestAddAppToNewUser(t *testing.T) {
+	e := setup(t)
+	e.user("boss", true)
+	b := e.browser()
+	b.login("boss", goodPassword)
+	viewer, editor := e.roleID("", "viewer"), e.roleID("", "editor")
+	page := auth + "/admin/users/new"
+
+	want(t, "dialog keeps the name", strings.Contains(b.get(page+"?username=zoe&add=1").body, `type="hidden" name="username" value="zoe"`), true)
+	want(t, "no role", b.get(page+"?username=zoe&done=1&pick=one").StatusCode, 422)
+	r := b.get(page + "?username=zoe&done=1&pick=one&role=one:" + editor + "&role=two:" + viewer)
+	want(t, "one app", strings.Contains(r.loc, "app=one") && !strings.Contains(r.loc, "two"), true)
+	r = b.get(r.loc + "&done=1&pick=two&app_admin=two&role=two:" + viewer)
+	body := b.get(r.loc).body
+	for _, s := range []string{`name="username" value="zoe"`, `name="app" value="one"`, `name="app" value="two"`,
+		`name="role" value="one:` + editor + `" checked`, `name="app_admin" value="two" checked`} {
+		want(t, "form has "+s, strings.Contains(body, s), true)
+	}
+	r = b.get(r.loc + "&drop=two")
+	want(t, "two removed", strings.Contains(r.loc, "app=one") && !strings.Contains(r.loc, "two"), true)
+	if _, err := e.st.UserByName("zoe"); err == nil {
+		t.Error("the user exists before the form was sent")
+	}
+}
+
+func TestAddPeopleDialog(t *testing.T) {
+	e := setup(t)
+	e.user("boss", true)
+	ada := e.user("ada", false, "one:*")
+	lina := e.user("lina", false)
+	e.user("omar", false)
+	for i := range 40 {
+		if _, err := e.st.CreateUser("user"+strconv.Itoa(100+i), "x", false, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, a := e.browser(), e.browser()
+	b.login("boss", goodPassword)
+	a.login("ada", goodPassword)
+	viewer := e.roleID("", "viewer")
+	add := auth + "/admin/apps/one/people/add"
+	box := func(body, name string) bool {
+		return strings.Contains(body, `type="checkbox" name="username" value="`+name+`"`)
+	}
+
+	body := b.get(add).body
+	want(t, "a short list", strings.Count(body, `type="checkbox" name="username"`), pageSize)
+	want(t, "not who has access", box(body, "ada"), false)
+	body = b.get(add + "?find=user139&username=lina&role=" + viewer).body
+	want(t, "finds and ticks a full name", strings.Contains(body, `value="user139" checked`), true)
+	want(t, "keeps who was ticked", strings.Contains(body, `value="lina" checked`), true)
+	want(t, "keeps the role", strings.Contains(body, `name="role" value="`+viewer+`" checked`), true)
+	body = b.get(add + "?find=oma").body
+	want(t, "part of a name", box(body, "omar") && !box(body, "lina") && !strings.Contains(body, `value="omar" checked`), true)
+
+	people := auth + "/admin/apps/one/people"
+	body = b.post(people, "username", "lina").body
+	want(t, "error keeps the choice", strings.Contains(body, noRole) && strings.Contains(body, `value="lina" checked`), true)
+
+	// App admins type names, see no accounts and appoint nobody.
+	body = a.get(add + "?find=omar&username=lina").body
+	want(t, "no accounts for app admins", strings.Contains(body, "omar") || strings.Contains(body, "user1") || strings.Contains(body, "app_admin"), false)
+	want(t, "only app admin ticked", a.post(people, "username", "lina", "app_admin", "1").StatusCode, 422)
+	want(t, "with a role", a.post(people, "username", "lina", "role", viewer, "app_admin", "1").StatusCode, 303)
+	g, _ := e.st.Grant(lina.ID, "one")
+	want(t, "is no app admin", g.Admin, false)
+	want(t, "system admin appoints", b.post(people, "username", "lina", "app_admin", "1").StatusCode, 303)
+	g, _ = e.st.Grant(lina.ID, "one")
+	want(t, "is app admin and keeps the role", g.Admin && len(g.RoleIDs) == 1, true)
+	want(t, "again by the app admin", a.post(people, "username", "lina ada", "role", viewer).StatusCode, 303)
+	g, _ = e.st.Grant(ada.ID, "one")
+	want(t, "app admin stays one", g.Admin, true)
+}

@@ -397,7 +397,7 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
 
 Only system admins can open the new app yet. They have every role in every app. A
 system admin opens `https://AUTH_HOST/admin`, then Apps, this app, "Add people", and
-ticks people and roles. "Access" shows everyone against every app and changes one
+finds people and ticks their roles. "Add app" on a user's page does the same from the other side. "Access" shows everyone against every app and changes one
 person in one app:
 
 - **Shared roles**, `viewer`, `editor` and `manager` to begin with. They count only in the app where they are ticked.

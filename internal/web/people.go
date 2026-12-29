@@ -85,10 +85,17 @@ type personRow struct {
 }
 
 func (s *Server) people(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
+	s.peoplePage(w, r, sess, http.StatusOK, app, nil)
+}
+
+func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, app config.App, m *modal) {
 	d, err := s.directory()
 	roles, err2 := s.st.AppRoles(app.Key)
 	q := store.NormalizeUsername(r.FormValue("q"))
 	roleID, _ := strconv.ParseInt(r.FormValue("role"), 10, 64)
+	if m != nil { // these belong to the dialog
+		q, roleID = "", 0
+	}
 	var rows []personRow
 	total := 0
 	for _, u := range d.users {
@@ -102,8 +109,8 @@ func (s *Server) people(w http.ResponseWriter, r *http.Request, sess *store.Sess
 		}
 	}
 	rows, pages := paginate(r, rows, pageSize)
-	s.adminPage(w, r, sess, "admin_people", app.Name, "apps", map[string]any{"App": app, "People": rows, "Total": total,
-		"Pages": pages, "Roles": roles, "Query": q, "RoleID": roleID}, errors.Join(err, err2))
+	s.modalPage(w, r, sess, status, "admin_people", app.Name, "apps", map[string]any{"App": app, "People": rows, "Total": total,
+		"Pages": pages, "Roles": roles, "Query": q, "RoleID": roleID}, m, errors.Join(err, err2))
 }
 
 // appRoles lists the roles that can be given in the app, with how many
@@ -121,33 +128,6 @@ func (s *Server) appRoles(w http.ResponseWriter, r *http.Request, sess *store.Se
 	s.adminPage(w, r, sess, "admin_app_roles", app.Name, "apps", map[string]any{"App": app, "Roles": roles}, errors.Join(err, err2))
 }
 
-func (s *Server) refuse(w http.ResponseWriter, r *http.Request, sess *store.Session, status int, msg string) {
-	s.render(w, r, status, "message", page{Title: "Not done", User: &sess.User, Data: msg})
-}
-
-// maxOffered limits the list of users to tick. Others can be typed.
-const maxOffered = 200
-
-func (s *Server) addPeoplePage(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
-	roles, err := s.st.AppRoles(app.Key)
-	var offered []store.User
-	more := false
-	if sess.User.AuthAdmin { // app admins must not see who else has an account
-		d, e := s.directory()
-		err = errors.Join(err, e)
-		for _, u := range d.users {
-			if !u.Disabled && !d.cell(u, app).Allowed() {
-				offered = append(offered, u)
-			}
-		}
-		if more = len(offered) > maxOffered; more {
-			offered = offered[:maxOffered]
-		}
-	}
-	s.adminPage(w, r, sess, "admin_people_add", "Add people to "+app.Name, "apps",
-		map[string]any{"App": app, "Roles": roles, "Offered": offered, "More": more}, err)
-}
-
 // addPerson lets existing users into the app. Roles they have there stay.
 func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.Session, app config.App) {
 	can, err := s.st.AppRoles(app.Key)
@@ -156,9 +136,9 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 		return
 	}
 	ids, names := picked(can, r.PostForm["role"])
-	if len(ids) == 0 {
-		s.refuse(w, r, sess, http.StatusUnprocessableEntity, "Choose at least one role. Without a role, nobody can open the app.")
-		return
+	grant := store.Grant{App: app.Key, RoleIDs: ids, Admin: sess.User.AuthAdmin && r.PostForm.Has("app_admin")}
+	if grant.Admin { // only system admins can appoint them
+		names = append(names, "(app admin)")
 	}
 	// Look up every name first, so that a mistyped one changes nothing.
 	var users []*store.User
@@ -166,7 +146,7 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 	for _, name := range strings.FieldsFunc(strings.Join(r.PostForm["username"], " "), split) {
 		u, err := s.st.UserByName(name)
 		if errors.Is(err, store.ErrNotFound) {
-			s.refuse(w, r, sess, http.StatusNotFound, "There is no user with exactly the name "+name+", so nobody was added. A system admin creates new accounts.")
+			s.addPeopleDialog(w, r, sess, http.StatusNotFound, app, "There is no user with exactly the name "+name+", so nobody was added. A system admin creates new accounts.")
 			return
 		} else if err != nil {
 			s.internal(w, r, err)
@@ -175,19 +155,18 @@ func (s *Server) addPerson(w http.ResponseWriter, r *http.Request, sess *store.S
 		users = append(users, u)
 	}
 	if len(users) == 0 {
-		s.refuse(w, r, sess, http.StatusUnprocessableEntity, "Choose at least one person.")
+		s.addPeopleDialog(w, r, sess, http.StatusUnprocessableEntity, app, "Choose at least one person.")
+		return
+	}
+	if len(names) == 0 {
+		s.addPeopleDialog(w, r, sess, http.StatusUnprocessableEntity, app, noRole)
 		return
 	}
 	for _, u := range users {
-		g, err := s.st.Grant(u.ID, app.Key)
-		if err == nil {
-			err = s.st.SetRoles(u.ID, app.Key, append(g.RoleIDs, ids...))
-		}
-		if err != nil {
+		if err := s.give(r, sess, u, grant, names); err != nil {
 			s.problem(w, r, sess, err)
 			return
 		}
-		s.audit(r, sess.User.Username, "roles_changed", u.Username, app.Key+" also: "+strings.Join(names, ", "))
 	}
 	redirect(w, r, peopleURL(app)+"?ok=saved")
 }

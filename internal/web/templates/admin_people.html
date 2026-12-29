@@ -11,3 +11,14 @@
 <td><span class="flex flex-wrap gap-1.5">{{template "roles-of" .Cell}}</span></td><td class="w-0"><a class="link" href="{{$b}}/{{.ID}}" aria-label="Change {{.Username}}">Change</a></td></tr>{{end}}</tbody></table></div>{{template "pages" $d.Pages}}
 {{else}}<p class="p-6 text-sm text-muted">Nobody matches.</p>{{end}}</section>
 {{end}}
+{{define "modal"}}{{$d := .Data}}<form class="flex min-h-0 flex-col" method="post" action="{{.Back}}">
+{{if $d.Admin}}{{template "find" (dict "Find" $d.Find "Names" $d.Names "Text" "Find a user" "Action" (printf "%s/add" .Back))}}{{end}}
+<div class="min-h-0 space-y-5 overflow-y-auto border-y border-line px-6 py-4">
+{{if $d.Admin}}<fieldset><legend class="label">Who?</legend>{{if $d.People}}<div class="grid max-h-56 gap-2 overflow-y-auto p-1 sm:grid-cols-2">{{range $d.People}}<label class="option items-center py-2"><input class="mt-0" type="checkbox" name="username" value="{{.Username}}"{{if .Checked}} checked{{end}}><span class="min-w-0 truncate">{{.Username}}</span></label>{{end}}</div>{{end}}
+{{if not $d.Found}}<p class="hint">{{if $d.Find}}Nobody else matches. {{end}}Disabled users and people who can open the app already are not listed.</p>{{else if $d.More}}<p class="hint">More users match. Search to find them. Your choice stays.</p>{{end}}
+<p class="hint">Not there yet? <a class="link" href="/admin/users/new">Create an account</a></p></fieldset>
+{{else}}<div><label class="label" for="username">Usernames</label><input class="input" id="username" name="username" value="{{$d.Typed}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="username-hint" required autofocus>
+<p class="hint" id="username-hint">Exact names of existing accounts, separated by commas or spaces. System admins create accounts.</p></div>{{end}}
+<fieldset><legend class="label">Roles in {{$d.App.Name}}</legend><div class="grid gap-2 sm:grid-cols-2">{{range $d.Roles}}{{template "option" (dict "Name" "role" "Value" .ID "Checked" ($d.Grant.Has .ID) "Label" (label .Name) "Hint" .Description)}}{{end}}
+{{if $d.Admin}}{{template "app-admin" (dict "Value" "1" "Checked" $d.Grant.Admin)}}{{end}}</div></fieldset></div>
+<div class="flex justify-end gap-2 px-6 py-4"><a class="button quiet" href="{{.Back}}">Cancel</a><button class="button">Give access</button></div></form>{{end}}

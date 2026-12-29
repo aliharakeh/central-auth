@@ -88,6 +88,7 @@ IP address and apps below paths.
 | `internal/web/admin.go`, `apps.go` | Dashboard, and its form for apps |
 | `internal/web/overview.go`, `access.go` | Overview with its charts, and people against apps |
 | `internal/web/people.go` | People and roles of one app, the only pages for app admins |
+| `internal/web/give.go` | The dialogs that give access: "Add app" to a user, "Add people" to an app |
 | `internal/apply` | `central-auth apply`: puts config and apps into NGINX, as root |
 | `internal/web/templates` | Pages, without JavaScript. `layout.html` has the shared parts |
 | `internal/web/tailwind.css` | Colors and components. `style.css` is built from it, never edit that |
@@ -101,7 +102,7 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Store only hashes of tokens. Never log passwords, tokens or unknown usernames.
 - Keep cookies host-only (`__Host-`, no `Domain`).
 - Every change goes through POST, so the origin check covers it. Dashboard changes are registered with `post(...)` in `adminRoutes`, which adds the admin check and the password prompt. What app admins may do goes into `peopleRoutes`, which checks the app in the address. Never widen it beyond that app.
-- Do not add JavaScript or inline styles. The Content-Security-Policy blocks them. Use `popover`, `details` and SVG attributes, as the pages do.
+- Do not add JavaScript or inline styles. The Content-Security-Policy blocks them. Use `popover`, `details` and SVG attributes, as the pages do. A dialog with a search is opened by the server (`modal`), because the search loads the page again.
 - Lists show at most 25 rows (`paginate`). Elsewhere show a count that links to the list.
 - The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
 - `dev_http` is only for localhost names. Do not loosen that check.

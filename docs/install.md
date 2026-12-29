@@ -333,7 +333,8 @@ sudo central-auth apply && sudo systemctl restart central-auth
 |---|---|
 | Add an app, from this server, Docker or another machine | Dashboard, Apps, "Add an app". Details: [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
 | Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
-| Add a user | Dashboard, "New user". Tick their roles in each app, then pass on the temporary password |
+| Add a user | Dashboard, "New user". "Add app" finds an app and gives roles in it. Then pass on the temporary password |
+| Let a user into one more app | Dashboard, the user's page, "Add app" |
 | See or change who can open what | Dashboard, Access. Select a cell |
 | Let several people into an app | Dashboard, Apps, the app, "Add people" |
 | Let someone manage the people of one app | Dashboard, the user's page, that app, "App admin" |

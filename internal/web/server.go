@@ -195,6 +195,14 @@ type page struct {
 	Notice  string
 	Flow    flow
 	Data    any
+	Modal   *modal
+}
+
+// modal is a dialog over the page. The server opens it, because without
+// scripts a search in it has to load the page again.
+type modal struct {
+	Title, Back, Error string
+	Data               any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, p page) {

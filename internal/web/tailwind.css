@@ -33,7 +33,7 @@
 @layer base {
   body { @apply bg-canvas text-ink min-h-screen antialiased; accent-color: var(--accent); }
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
-  button, summary, label:has(input[type=checkbox]) { cursor: pointer; }
+  button, summary, label:has(input[type=checkbox], input[type=radio]) { cursor: pointer; }
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
   code { @apply font-mono text-[.9em] wrap-anywhere; }
@@ -86,6 +86,16 @@
   /* Opened by a button with popovertarget, which needs no script */
   .dialog { @apply m-auto rounded-2xl border border-line bg-panel w-[min(32rem,calc(100vw-2rem))] p-6 text-ink shadow-2xl; }
   .dialog::backdrop { background: rgb(10 12 20 / .5); }
+
+  /* A dialog that the server opens. The page behind it is inert. */
+  .overlay { @apply fixed inset-0 z-40 flex items-center justify-center p-4; background: rgb(10 12 20 / .5); }
+  .modal { @apply relative flex max-h-full w-full max-w-xl flex-col rounded-2xl border border-line bg-panel shadow-2xl; }
+
+  /* An app to pick, which then shows its roles */
+  .choice { @apply rounded-xl border border-line hover:border-field; }
+  .choice-roles { @apply hidden px-3 pb-3; }
+  .choice:has(> label :checked) { @apply border-accent; }
+  .choice:has(> label :checked) > .choice-roles { @apply block; }
 
   .secret { @apply select-all wrap-anywhere rounded-xl border border-dashed border-field bg-sunken p-4 font-mono text-xl font-semibold; }
   @media (forced-colors: active) {
