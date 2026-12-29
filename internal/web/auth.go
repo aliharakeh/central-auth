@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"central-auth/internal/config"
 	"central-auth/internal/password"
 	"central-auth/internal/store"
 )
@@ -506,6 +507,17 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	need := config.Needed(r.Header.Get("X-Auth-Require"), r.Header.Get("X-Original-Method"))
+	if need == config.NeedPublic {
+		// The app learns nothing about the visitor, signed in or not. A path that
+		// NGINX and the app could read differently must not slip through.
+		if r.Header.Get("X-Original-Disguised") != "" || !s.sameSite(r, *app) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	token := s.cookie(r, cookieSession)
 	if token == "" {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -530,21 +542,7 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	allowed := access.Allowed()
-	if req := r.Header.Get("X-Auth-Require"); req != "" {
-		allowed = allowed && access.Any(strings.Split(req, ","))
-	}
-	// Protect the apps against forged requests from other sites, including
-	// sibling subdomains, which SameSite cookies do not cover.
-	switch m := r.Header.Get("X-Original-Method"); {
-	case (m == "GET" || m == "HEAD" || m == "OPTIONS") && r.Header.Get("X-Original-Upgrade") == "":
-	default:
-		if o := r.Header.Get("Origin"); o != "" {
-			allowed = allowed && o == s.cfg().Origin(s.cfg().AppHost(*app))
-		} else if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
-			allowed = allowed && (site == "same-origin" || site == "none")
-		}
-	}
+	allowed := access.Allowed() && need != "" && (need == config.NeedAny || access.Any(strings.Split(need, ","))) && s.sameSite(r, *app)
 	if !allowed {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -558,7 +556,22 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Auth-App", app.Key)
 	h.Set("X-Auth-General-Roles", access.Global)
 	h.Set("X-Auth-App-Roles", strings.Join(access.Roles(), ","))
+	h.Set("X-Auth-Sent-Roles", app.SentRoles(access.Roles()))
 	w.WriteHeader(http.StatusOK)
+}
+
+// sameSite protects the apps against forged requests from other sites,
+// including sibling subdomains, which SameSite cookies do not cover.
+func (s *Server) sameSite(r *http.Request, app config.App) bool {
+	m := r.Header.Get("X-Original-Method")
+	if (m == "GET" || m == "HEAD" || m == "OPTIONS") && r.Header.Get("X-Original-Upgrade") == "" {
+		return true
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		return o == s.cfg().Origin(s.cfg().AppHost(app))
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	return site == "" || site == "same-origin" || site == "none"
 }
 
 // budget caps sign-in attempts per minute from browsers we do not know.

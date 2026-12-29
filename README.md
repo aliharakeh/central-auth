@@ -23,7 +23,8 @@ and only the people you choose can open it. **Your apps need no login code at al
 | 🗺️ **Everyone's access on one page** | People down, apps across. Click a cell to change it |
 | 🎭 **Simple roles** | Four built-in ones that fit every app, plus your own per app |
 | 🤝 **Share the work** | App admins look after the people in their own app, and nothing else |
-| 🚦 **Rules per path** | Open `/reports` to everyone in the app and keep `/settings` for its admins |
+| 🚦 **Rules per path** | Open `/reports` to everyone in the app, keep `/settings` for its admins, and let a webhook in without a login |
+| 🔌 **Fits ready-made apps** | Sends the user and roles under the names an app expects, so its code stays as it is |
 | 📜 **Sessions and audit log** | See who is signed in, end a session, and look up who changed what |
 | 🧰 **Easy to run** | Built-in backup, a `doctor` command that checks the setup, and guides for every step |
 | 🤖 **Ready for AI agents** | Comes with skills, so Claude Code can set up the server or connect an app for you |

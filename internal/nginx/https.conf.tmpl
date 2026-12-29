@@ -75,6 +75,13 @@ map $central_auth_cookies_3 $central_auth_app_cookies {
     "~^;\s*(?<ca_c>.*)$" $ca_c;
 }
 
+# Paths that NGINX and an app could read differently, with ";", "\", "//", dots or
+# their encoded forms. They never count as public.
+map $request_uri $central_auth_disguised {
+    default "";
+    "~*^[^?]*(?:;|\x5c|//|/\.\.?(?:/|\?|$)|%(?:00|25|2e|2f|3b|5c))" 1;
+}
+
 # Leaves out query strings, which can hold one-time codes.
 log_format central_auth '$remote_addr [$time_iso8601] $host "$request_method $uri" $status $body_bytes_sent $request_time';
 
@@ -118,6 +125,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Original-Method $request_method;
         proxy_set_header X-Original-Upgrade $http_upgrade;
+        proxy_set_header X-Original-Disguised $central_auth_disguised;
 {{- end}}
 {{- define "app"}}
         error_page 401 = {{if .Path}}/_central_auth_{{.Key}}_start{{else}}/.auth/start{{end}};
@@ -133,6 +141,23 @@ server {
         proxy_set_header X-Auth-General-Roles $ca_general;
         proxy_set_header X-Auth-App-Roles     $ca_roles;
         proxy_set_header X-Auth-Require       "";
+{{- if .UserHeader}}
+        proxy_set_header {{.UserHeader}} $ca_user;
+{{- end}}
+{{- if .RolesHeader}}
+        auth_request_set $ca_sent $upstream_http_x_auth_sent_roles;
+        proxy_set_header {{.RolesHeader}} $ca_sent;
+{{- end}}
+{{- range .ClearedHeaders}}
+        proxy_set_header {{.}} "";
+{{- end}}
+{{- if .ByMethod}}
+
+        # The rules look at the method, so nothing else may change it.
+        proxy_set_header X-HTTP-Method "";
+        proxy_set_header X-HTTP-Method-Override "";
+        proxy_set_header X-Method-Override "";
+{{- end}}
 
         # Apps never see login cookies.
 {{- if .PassCookies}}
@@ -236,7 +261,7 @@ server {
     location = /_central_auth_{{$app.Key}} {
 {{- template "verify"}}
         proxy_set_header X-Auth-App {{$app.Key}};
-        proxy_set_header X-Auth-Require "";
+        proxy_set_header X-Auth-Require "{{$app.Default}}";
     }
 
     # Reached only when the session check answers 401.
@@ -245,22 +270,29 @@ server {
         proxy_set_header Host {{$.C.AuthHost}};
         proxy_set_header X-Auth-App {{$app.Key}};
     }
-{{range $i, $rule := $app.Rules}}
-    # Requires one of: {{join $rule.Roles ", "}}
+{{range $i, $loc := $app.Locations}}
+    # {{if $loc.Exact}}Only {{end}}{{$loc.Path}} needs: {{or $loc.Need "any role"}}
     location = /_central_auth_{{$app.Key}}_rule_{{$i}} {
 {{- template "verify"}}
         proxy_set_header X-Auth-App {{$app.Key}};
-        proxy_set_header X-Auth-Require "{{join $rule.Roles ","}}";
+        proxy_set_header X-Auth-Require "{{$loc.Need}}";
     }
 
-    location ^~ {{$app.Path}}{{$rule.Path}} {
+    location {{if $loc.Exact}}={{else}}^~{{end}} {{$app.Path}}{{$loc.Path}} {
         auth_request /_central_auth_{{$app.Key}}_rule_{{$i}};
-{{- template "app" site $app $rule.Path}}
+{{- template "app" site $app $loc.Path}}
+    }
+{{end}}
+{{- if and $app.KeepPath (ne $app.Home $app.Default)}}
+    location = /_central_auth_{{$app.Key}}_home {
+{{- template "verify"}}
+        proxy_set_header X-Auth-App {{$app.Key}};
+        proxy_set_header X-Auth-Require "{{$app.Home}}";
     }
 {{end}}
     location = {{$app.Path}} {
 {{- if $app.KeepPath}}
-        auth_request /_central_auth_{{$app.Key}};
+        auth_request /_central_auth_{{$app.Key}}{{if ne $app.Home $app.Default}}_home{{end}};
 {{- template "app" site $app "/"}}
 {{- else}}
         return 307 https://{{$.C.AuthHost}}{{$app.Path}}/$is_args$args;
@@ -284,7 +316,7 @@ server {
     location = /_central_auth {
 {{- template "verify"}}
         proxy_set_header X-Auth-App {{$app.Key}};
-        proxy_set_header X-Auth-Require "";
+        proxy_set_header X-Auth-Require "{{$app.Default}}";
     }
 
     # Reached only when the session check answers 401.
@@ -300,17 +332,17 @@ server {
 {{- template "public" $}}
         proxy_set_header Host {{$app.Host}};
     }
-{{range $i, $rule := $app.Rules}}
-    # Requires one of: {{join $rule.Roles ", "}}
+{{range $i, $loc := $app.Locations}}
+    # {{if $loc.Exact}}Only {{end}}{{$loc.Path}} needs: {{or $loc.Need "any role"}}
     location = /_central_auth_rule_{{$i}} {
 {{- template "verify"}}
         proxy_set_header X-Auth-App {{$app.Key}};
-        proxy_set_header X-Auth-Require "{{join $rule.Roles ","}}";
+        proxy_set_header X-Auth-Require "{{$loc.Need}}";
     }
 
-    location ^~ {{$rule.Path}} {
+    location {{if $loc.Exact}}={{else}}^~{{end}} {{$loc.Path}} {
         auth_request /_central_auth_rule_{{$i}};
-{{- template "app" site $app $rule.Path}}
+{{- template "app" site $app $loc.Path}}
     }
 {{end}}
     location / {

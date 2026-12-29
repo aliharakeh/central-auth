@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -591,6 +592,91 @@ func TestAddAppInDashboard(t *testing.T) {
 	e.now = e.now.Add(11 * time.Minute)
 	want(t, "asks for the password", strings.Contains(b.post(ip+"/admin/apps", "name", "Y", "key", "y", "path", "/y", "local", "8765").body, "Confirm it"), true)
 	want(t, "nothing saved before that", e.s.cfg().App("y") == nil, true)
+}
+
+func TestReadyMadeAppInDashboard(t *testing.T) {
+	const ip = "https://203.0.113.10"
+	e := setupApps(t, "203.0.113.10")
+	e.user("boss", true)
+	b := e.browser()
+	b.post(ip+"/login", "username", "boss", "password", goodPassword)
+	for name, kv := range map[string][]string{
+		"unknown method":      {"rules", "PSOT /a app-guest"},
+		"method without path": {"rules", "GET app-guest"},
+		"public in lowercase": {"rules", "/a public"},
+		"public and a role":   {"rules", "/a PUBLIC,app-guest"},
+		"only the home page":  {"rules", "/ app-admin"},
+		"taken header":        {"user_header", "Cookie"},
+		"name of no role":     {"roles_header", "Remote-Groups", "role_names", "manager Admin"},
+		"role twice":          {"roles_header", "Remote-Groups", "role_names", "app-admin A\napp-admin B"},
+		"role without a name": {"roles_header", "Remote-Groups", "role_names", "app-admin"},
+	} {
+		want(t, name, b.post(ip+"/admin/apps", append(kv, "name", "Wiki", "local", "8765")...).StatusCode, 422)
+	}
+
+	form := []string{"name", "Wiki", "local", "8765", "user_header", "Remote-User", "roles_header", "Remote-Groups", "role_names", "app-admin Site Admin\r\napp-guest Viewer",
+		"deny_unlisted", "1", "rules", "/ app-guest\r\nget, post /pages app-guest\r\nPOST /hook PUBLIC"}
+	want(t, "added", b.post(ip+"/admin/apps", form...).loc, ip+"/admin/apps/wiki?ok=app")
+	a := e.s.cfg().App("wiki")
+	want(t, "names", a.RoleNames["app-admin"]+a.RoleNames["app-guest"], "Site AdminViewer")
+	want(t, "deny unlisted", a.DenyUnlisted, true)
+	// What the form shows must mean the same when it is saved again.
+	f := formOf(*a)
+	want(t, "rules", f.Rules, "/ app-guest\nGET,POST /pages app-guest\nPOST /hook PUBLIC\n")
+	want(t, "role names", f.RoleNames, "app-admin Site Admin\napp-guest Viewer\n")
+	again, err := f.app()
+	want(t, "saved again", err == nil && reflect.DeepEqual(again, *a), true)
+	want(t, "warning on the list", strings.Contains(b.get(ip+"/admin/apps").body, "Open without a login"), true)
+	want(t, "audit log", strings.Contains(b.get(ip+"/admin/audit").body, "POST /hook PUBLIC"), true)
+	want(t, "form again", strings.Contains(b.get(ip+"/admin/apps/wiki").body, `value="Remote-Groups"`), true)
+
+	// A role with that name does not turn a rule into a public one.
+	e.st.CreateRole("wiki", "public", "")
+	want(t, "role called public", b.post(ip+"/admin/apps/wiki", "name", "Wiki", "local", "8765", "rules", "/a public").StatusCode, 303)
+	want(t, "is only a role", len(e.s.cfg().App("wiki").PublicRules()), 0)
+}
+
+func TestVerifyRules(t *testing.T) {
+	e := setupApps(t, "auth.example.com", config.App{Key: "one", Host: "one.example.com", Upstream: "http://127.0.0.1:81",
+		RolesHeader: "Remote-Groups", RoleNames: map[string]string{"app-guest": "Viewer"}})
+	e.user("sara", false, "one:app-guest")
+	in, out := e.browser(), e.browser()
+	in.login("sara", goodPassword)
+	in.open("one", "/")
+	const need = "GET,HEAD:app-guest POST:PUBLIC app-admin"
+	for _, c := range []struct {
+		name         string
+		b            *browser
+		need, method string
+		code         int
+		user, sent   string
+	}{
+		{"guest reads", in, need, "GET", 200, "sara", "Viewer"},
+		{"guest deletes", in, need, "DELETE", 403, "", ""},
+		{"stranger reads", out, need, "GET", 401, "", ""},
+		{"stranger posts", out, need, "POST", 200, "", ""},
+		{"public names nobody", in, need, "POST", 200, "", ""},
+		{"any role", in, "POST:app-admin ANY", "GET", 200, "sara", "Viewer"},
+		{"nothing fits", in, "POST:app-guest", "GET", 403, "", ""},
+	} {
+		h := map[string]string{"X-Auth-Require": c.need, "X-Original-Method": c.method}
+		r := c.b.check("one", h)
+		want(t, c.name, r.StatusCode, c.code)
+		want(t, c.name+": user", r.Header.Get("X-Auth-User"), c.user)
+		want(t, c.name+": sent roles", r.Header.Get("X-Auth-Sent-Roles"), c.sent)
+	}
+	public := map[string]string{"X-Auth-Require": "PUBLIC", "X-Original-Disguised": "1"}
+	want(t, "disguised path", out.check("one", public).StatusCode, 403)
+	public = map[string]string{"X-Auth-Require": "PUBLIC", "X-Original-Method": "POST", "Origin": "https://evil.example"}
+	want(t, "public, other site", out.check("one", public).StatusCode, 403)
+	public = map[string]string{"X-Auth-Require": "PUBLIC", "X-Auth-App": "nope"}
+	want(t, "public, unknown app", out.check("one", public).StatusCode, 403)
+
+	boss := e.browser()
+	e.user("boss", true)
+	boss.login("boss", goodPassword)
+	boss.open("one", "/")
+	want(t, "nothing fits, super admin", boss.check("one", map[string]string{"X-Auth-Require": "POST:app-guest"}).StatusCode, 403)
 }
 
 // Two roles are for the service, two for each app.

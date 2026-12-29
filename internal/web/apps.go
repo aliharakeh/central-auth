@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -60,7 +61,8 @@ func (s *Server) adminApps(w http.ResponseWriter, r *http.Request, sess *store.S
 // appForm holds the fields as the admin typed them.
 type appForm struct {
 	Name, Key, Path, Host, Local, MaxBodyMB, UpstreamHost, Rules string
-	PassCookies, KeepPath                                        bool
+	UserHeader, RolesHeader, RoleNames                           string
+	PassCookies, KeepPath, DenyUnlisted                          bool
 }
 
 func readForm(r *http.Request) appForm {
@@ -71,16 +73,47 @@ func readForm(r *http.Request) appForm {
 	}
 	return appForm{Name: v("name"), Key: v("key"), Path: path, Host: strings.ToLower(v("host")), Local: v("local"),
 		MaxBodyMB: v("max_body_mb"), UpstreamHost: strings.ToLower(v("upstream_host")),
+		UserHeader: v("user_header"), RolesHeader: v("roles_header"), RoleNames: v("role_names"), DenyUnlisted: v("deny_unlisted") != "",
 		Rules: v("rules"), PassCookies: v("pass_cookies") != "", KeepPath: v("keep_path") != ""}
 }
 
 func formOf(a config.App) appForm {
 	f := appForm{Name: a.Name, Key: a.Key, Path: a.Path, Host: a.Host, Local: a.Upstream, MaxBodyMB: strconv.Itoa(a.MaxBodyMB),
-		UpstreamHost: a.UpstreamHost, PassCookies: a.PassCookies, KeepPath: a.KeepPath}
+		UpstreamHost: a.UpstreamHost, PassCookies: a.PassCookies, KeepPath: a.KeepPath,
+		UserHeader: a.UserHeader, RolesHeader: a.RolesHeader, DenyUnlisted: a.DenyUnlisted}
 	for _, rule := range a.Rules {
-		f.Rules += rule.Path + " " + strings.Join(rule.Roles, ",") + "\n"
+		f.Rules += ruleLine(rule) + "\n"
+	}
+	for _, role := range slices.Sorted(maps.Keys(a.RoleNames)) {
+		f.RoleNames += role + " " + a.RoleNames[role] + "\n"
 	}
 	return f
+}
+
+// ruleLine writes a rule as in the form: "GET,POST /reports app-guest". A
+// public one has PUBLIC in place of the roles, which cannot be a role's name.
+func ruleLine(r config.Rule) string {
+	who := strings.Join(r.Roles, ",")
+	if r.Public {
+		who = config.NeedPublic
+	}
+	return strings.TrimSpace(strings.Join(r.Methods, ",") + " " + r.Path + " " + who)
+}
+
+func readRule(line string) config.Rule {
+	var r config.Rule
+	words := strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })
+	for len(words) > 0 && !strings.HasPrefix(words[0], "/") {
+		r.Methods, words = append(r.Methods, strings.ToUpper(words[0])), words[1:]
+	}
+	if len(words) == 0 {
+		return config.Rule{Path: line} // refused as a path
+	}
+	r.Path, r.Roles = words[0], words[1:]
+	if len(r.Roles) == 1 && r.Roles[0] == config.NeedPublic {
+		r.Roles, r.Public = nil, true
+	}
+	return r
 }
 
 // upstream turns what people type into the address NGINX uses: "8765",
@@ -112,7 +145,7 @@ func (f appForm) app() (config.App, error) {
 		f.Path = "/" + f.Key
 	}
 	a := config.App{Key: f.Key, Name: f.Name, Host: f.Host, Path: f.Path, KeepPath: f.KeepPath, PassCookies: f.PassCookies,
-		UpstreamHost: f.UpstreamHost, Upstream: upstream(f.Local), Managed: true}
+		UserHeader: f.UserHeader, RolesHeader: f.RolesHeader, DenyUnlisted: f.DenyUnlisted, UpstreamHost: f.UpstreamHost, Upstream: upstream(f.Local), Managed: true}
 	var errs []error
 	if u, err := url.Parse(a.Upstream); err != nil || !validPort(u.Port()) {
 		errs = append(errs, errors.New("local address: must name a port of this server, such as http://localhost:8765"))
@@ -135,14 +168,25 @@ func (f appForm) app() (config.App, error) {
 	}
 	for line := range strings.Lines(f.Rules) {
 		if line = strings.TrimSpace(line); line != "" {
-			path, roles, _ := strings.Cut(line, " ")
-			a.Rules = append(a.Rules, config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })})
+			a.Rules = append(a.Rules, readRule(line))
+		}
+	}
+	for line := range strings.Lines(f.RoleNames) {
+		if line = strings.TrimSpace(line); line != "" {
+			role, name, _ := strings.Cut(line, " ")
+			if a.RoleNames == nil {
+				a.RoleNames = map[string]string{}
+			}
+			if a.RoleNames[role] != "" {
+				errs = append(errs, fmt.Errorf("role names: %q is there twice", role))
+			}
+			a.RoleNames[role] = strings.TrimSpace(name)
 		}
 	}
 	return a, errors.Join(errs...)
 }
 
-// checkRules refuses rules with roles that do not exist in the app.
+// checkRules refuses rules and role names with roles that do not exist in the app.
 func (s *Server) checkRules(a config.App) (invalid, err error) {
 	extras, err := s.st.ExtraRoles(a.Key)
 	known := []string{store.AppAdmin, store.AppGuest, store.SuperAdmin}
@@ -155,6 +199,11 @@ func (s *Server) checkRules(a config.App) (invalid, err error) {
 			if !slices.Contains(known, role) {
 				errs = append(errs, fmt.Errorf("rules: this app has no role %q, only %s", role, strings.Join(known, ", ")))
 			}
+		}
+	}
+	for _, role := range slices.Sorted(maps.Keys(a.RoleNames)) {
+		if !slices.Contains(known, role) {
+			errs = append(errs, fmt.Errorf("role names: this app has no role %q, only %s", role, strings.Join(known, ", ")))
 		}
 	}
 	return errors.Join(errs...), err
@@ -261,7 +310,11 @@ func (s *Server) adminSaveApp(w http.ResponseWriter, r *http.Request, sess *stor
 		s.appPage(w, r, sess, http.StatusUnprocessableEntity, old, f, readable(invalid))
 		return
 	}
-	s.audit(r, sess.User.Username, event, a.Key, s.cfg().AppURL(a)+" -> "+a.Upstream)
+	detail := s.cfg().AppURL(a) + " -> " + a.Upstream
+	for _, rule := range a.PublicRules() {
+		detail += ", " + ruleLine(rule)
+	}
+	s.audit(r, sess.User.Username, event, a.Key, detail)
 	redirect(w, r, "/admin/apps/"+a.Key+"?ok=app")
 }
 

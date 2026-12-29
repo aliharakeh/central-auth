@@ -24,8 +24,9 @@ hashes of tokens.
 | Locking out a real user by guessing | Browsers that signed in before have a separate allowance |
 | Finding out usernames | Same message and same hashing work for every failure |
 | One hacked app attacking others | Separate `__Host-` cookie per app with its own host (see Limits for apps with a `path`); login cookies are never forwarded |
-| Users forging identity headers | NGINX overwrites them, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
+| Users forging identity headers | NGINX overwrites them, also under the names set for an app, and then removes other common ones, and passes on WebSocket upgrades only, so no other protocol can tunnel past the check |
 | Forged requests from other sites | Origin check on every change, for this service and for the apps |
+| A public path opening more than meant | It covers exactly one path, or a folder if it ends with `/`. Paths with `;`, `//`, dots or encoded slashes are refused. The service must still allow each request, and the app gets no user |
 | Redirect abuse | Only paths on configured apps are accepted |
 | Script injection | Escaped templates, no JavaScript, strict Content-Security-Policy |
 | Unattended admin browser | Dashboard changes ask for the password again after 10 minutes |
@@ -46,6 +47,9 @@ hashes of tokens.
 - Open WebSocket connections and running downloads continue after logout. New requests are refused.
 - Apps receive no cookies unless `pass_cookies` is set. Then they get their own, and NGINX removes the login cookies. Such an app must take the user from `X-Auth-User` on every request, not from its own cookie: that cookie survives a logout, and the next person may use the same browser.
 - NGINX's `error.log` can contain a one-time code when a request is refused or fails. It works once, for 30 seconds, in one browser.
-- Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves.
+- Path rules compare the path as NGINX sees it. Use them for broad sections; apps should check sensitive actions themselves. An app that ignores upper and lower case in paths can be reached around a rule, unless `deny_unlisted` is on.
+- Rules with methods trust the method of the request. NGINX removes the headers that change it, but a form field such as `_method` can still do so in some frameworks.
+- Public paths can be called by anyone, as often as they like. The app has to check and limit such requests.
+- NGINX removes only common identity headers, and only for apps with `user_header` or `roles_header`. An app that trusts others must have that switched off.
 - Audit entries are removed after one year.
 - The dashboard counts usage. The database keeps which user opened which app on which day, and when last, for 90 days. It records no pages.

@@ -273,7 +273,7 @@ of its own. Then open the dashboard, **Apps**, **Add an app**, and enter:
 That gives `https://203.0.113.10/app1`, behind the login. Then open **Users** and
 give people a role in the app. Before that, only super admins can open it. This works
 the same with a domain. "More settings" has a hostname of its own for the app,
-cookies, upload size and rules for parts of it.
+cookies, upload size, rules for parts of it, and the header names a ready-made app expects.
 
 Whether the app works below a path depends on the app. Read the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
 each new app. It covers the app's code, how to run it, and the settings.

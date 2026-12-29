@@ -72,7 +72,7 @@ CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
 ```
 
 `TestLive` covers apps with their own hostnames, `TestLiveIP` a server with only an
-IP address and apps below paths.
+IP address and apps below paths, `TestLiveRules` header names, methods and public paths.
 
 ## Where things are
 
@@ -81,7 +81,7 @@ IP address and apps below paths.
 | `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` has the other commands |
 | `deploy` | Config template, systemd unit and renewal hook, built into the program |
 | `build.sh` | Builds the release binaries into `bin/` |
-| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
+| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps, `rules.go` resolves path rules, `identity.go` has the header names for ready-made apps |
 | `internal/password` | Hashing and password rules |
 | `internal/store` | Database schema, users, fixed and extra roles, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
