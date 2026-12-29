@@ -6,3 +6,4 @@
 /apps.json
 /apps.json.*
 /node_modules/
+/apps.lock

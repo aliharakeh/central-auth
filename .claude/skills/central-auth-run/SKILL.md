@@ -72,16 +72,16 @@ CENTRAL_AUTH_NGINX_TEST=1 go test -count=1 ./internal/nginx
 ```
 
 `TestLive` covers apps with their own hostnames, `TestLiveIP` a server with only an
-IP address and apps below paths.
+IP address and apps below paths, `TestLiveRules` header names, methods and public paths.
 
 ## Where things are
 
 | Path | Contents |
 |---|---|
-| `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` has the other commands |
+| `cmd/central-auth` | The program: `serve.go` runs the service, `main.go` the commands, `apps.go` those for apps, roles and people |
 | `deploy` | Config template, systemd unit and renewal hook, built into the program |
 | `build.sh` | Builds the release binaries into `bin/` |
-| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps |
+| `internal/config` | Config format and validation. `apps.go` stores the dashboard's apps, `rules.go` resolves path rules, `identity.go` has the header names for ready-made apps, `manifest.go` reads the file of `app apply` |
 | `internal/password` | Hashing and password rules |
 | `internal/store` | Database schema, users, fixed and extra roles, sessions, login delays, audit log. `usage.go` has the counts for the dashboard |
 | `internal/web/auth.go` | Login flow, and `verify`, the check NGINX calls |
@@ -106,6 +106,7 @@ Read `docs/security.md` before changing login, sessions, cookies or `verify`.
 - Do not add JavaScript or inline styles. The Content-Security-Policy blocks them. Use `popover`, `details` and SVG attributes, as the pages do. A dialog with a search is opened by the server (`modal`), because the search loads the page again.
 - Lists show at most 25 rows (`paginate`). Elsewhere show a count that links to the list.
 - The service runs without network and privileges. Whatever needs root belongs into `apply`, which must validate everything the service wrote.
+- Whatever changes the apps calls `LockApps` first, in the dashboard and in commands, or one overwrites the other.
 - `dev_http` is only for localhost names. Do not loosen that check.
 
 ## If a request fails

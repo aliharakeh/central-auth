@@ -17,12 +17,6 @@ import (
 	"time"
 )
 
-// Rule requires one of Roles for every request below Path.
-type Rule struct {
-	Path  string   `json:"path"`
-	Roles []string `json:"roles"`
-}
-
 // App is one protected application. It has either a hostname of its own, or a
 // path on auth_host, such as /app1.
 type App struct {
@@ -38,8 +32,15 @@ type App struct {
 	MaxBodyMB    int    `json:"max_body_mb,omitempty"`
 	// PassCookies lets the app use its own cookies. Login cookies are always
 	// removed.
-	PassCookies bool   `json:"pass_cookies,omitempty"`
-	Rules       []Rule `json:"rules,omitempty"`
+	PassCookies bool `json:"pass_cookies,omitempty"`
+	// UserHeader and RolesHeader repeat the user and the roles under the names
+	// a ready-made app expects. RoleNames says what the app calls the roles.
+	UserHeader  string            `json:"user_header,omitempty"`
+	RolesHeader string            `json:"roles_header,omitempty"`
+	RoleNames   map[string]string `json:"role_names,omitempty"`
+	Rules       []Rule            `json:"rules,omitempty"`
+	// DenyUnlisted leaves paths without a rule to the admins of the app.
+	DenyUnlisted bool `json:"deny_unlisted,omitempty"`
 	// Managed apps come from the dashboard, the others from the config file.
 	Managed bool `json:"-"`
 }
@@ -226,21 +227,8 @@ func (c *Config) Validate() error {
 		if a.MaxBodyMB < 0 {
 			bad("%s.max_body_mb: must be positive", f)
 		}
-		paths := map[string]bool{}
-		for _, r := range a.Rules {
-			if !pathRE.MatchString(r.Path) || r.Path == "/" || strings.HasPrefix(r.Path, "/.auth") || paths[r.Path] {
-				bad("%s.rules: invalid, reserved or repeated path %q", f, r.Path)
-			}
-			paths[r.Path] = true
-			if len(r.Roles) == 0 {
-				bad("%s.rules: %q needs at least one role", f, r.Path)
-			}
-			for _, role := range r.Roles {
-				if !NameRE.MatchString(role) {
-					bad("%s.rules: invalid role %q", f, role)
-				}
-			}
-		}
+		a.checkIdentity(func(format string, v ...any) { bad(f+"."+format, v...) })
+		a.checkRules(func(format string, v ...any) { bad(f+"."+format, v...) })
 	}
 	return errors.Join(errs...)
 }

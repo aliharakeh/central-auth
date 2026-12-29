@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -144,6 +145,8 @@ func (s *Server) Public() http.Handler {
 func (s *Server) Verify() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /verify", s.verify)
+	// Tells commands which version of the apps file is in use. NGINX does not lead here.
+	mux.HandleFunc("GET /apps-version", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, s.cfg().AppsHash) })
 	return mux
 }
 

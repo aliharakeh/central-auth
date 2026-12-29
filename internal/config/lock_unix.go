@@ -1,14 +1,14 @@
 //go:build !windows
 
-package apply
+package config
 
 import (
 	"os"
 	"syscall"
 )
 
-// lock waits until no other copy is at work.
-func lock(path string) (func() error, error) {
+// Lock waits until no other process holds the same file.
+func Lock(path string) (func() error, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

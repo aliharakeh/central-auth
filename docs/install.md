@@ -273,7 +273,7 @@ of its own. Then open the dashboard, **Apps**, **Add an app**, and enter:
 That gives `https://203.0.113.10/app1`, behind the login. Then open **Users** and
 give people a role in the app. Before that, only super admins can open it. This works
 the same with a domain. "More settings" has a hostname of its own for the app,
-cookies, upload size and rules for parts of it.
+cookies, upload size, rules for parts of it, and the header names a ready-made app expects.
 
 Whether the app works below a path depends on the app. Read the [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) for
 each new app. It covers the app's code, how to run it, and the settings.
@@ -332,6 +332,7 @@ sudo central-auth apply && sudo systemctl restart central-auth
 | Task | How |
 |---|---|
 | Add an app, from this server, Docker or another machine | Dashboard, Apps, "Add an app". Details: [app guide](../.claude/skills/central-auth-connect-app/SKILL.md) |
+| Do the same from the command line, or let an AI agent do it | [Command guide](../.claude/skills/central-auth-manage/SKILL.md) |
 | Remove an app | Dashboard, Apps, the app's page, "Remove". For an app in `config.json`: delete its entry and apply |
 | Add a user | Dashboard, "New user". "Add app" finds an app and gives a role in it. Then pass on the temporary password |
 | Let a user into one more app | Dashboard, the user's page, "Add app" |

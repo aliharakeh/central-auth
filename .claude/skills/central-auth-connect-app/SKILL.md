@@ -203,8 +203,39 @@ Test at least: no headers gives 403, `app-guest` cannot do what is for admins, a
 
 An app whose code you cannot change works in one of two ways:
 
-- **It can take the user from a header.** Look in its documentation for "auth proxy", "reverse proxy authentication", "remote user" or "trusted header". Set the header name to `X-Auth-User`, and trust only requests from the address NGINX connects from: `127.0.0.1`, or in Docker the gateway of the container's network. Usernames arrive in lowercase. Roles are often not understood, so give them inside the app.
-- **It cannot.** Its own login stays, behind the central one. If the app offers it, switch its login off, but only if everybody with a role may do everything in it.
+- **It can take the user from a header.** Look in its documentation for "auth proxy", "reverse proxy authentication", "remote user" or "trusted header". Set the header name to `X-Auth-User` there, or set `user_header` in step 4 to the name it expects. Let it trust only requests from the address NGINX connects from: `127.0.0.1`, or in Docker the gateway of the container's network. Usernames arrive in lowercase.
+- **It cannot.** Its own login stays, behind the central one. If the app offers it, switch its login off. Then everybody in the app may do everything in it, except where rules in step 4 say otherwise.
+
+If the app can also take roles or groups from a header, set `roles_header` and `role_names`:
+
+```json
+"user_header": "Remote-User",
+"roles_header": "Remote-Groups",
+"role_names": { "app-admin": "Admin", "app-guest": "Viewer" }
+```
+
+The app then gets `Remote-Groups: Viewer` for an app guest. An extra role that is not listed is not sent.
+If the app accepts only one role, list only `app-admin` and `app-guest`. With one of these headers set, NGINX also
+removes other common names, such as `Remote-Email` or `X-Forwarded-User`, that a browser could forge. If the app
+trusts yet another header, for example for an email address, switch that off in the app: central-auth
+does not send email addresses.
+
+**Rules in place of role checks.** For an app without roles, find out which addresses change things, for
+example in the browser's network view, and write rules for them. Safest is `deny_unlisted`,
+which opens nothing that you forgot, here with an app that guests may only read:
+
+```json
+"deny_unlisted": true,
+"rules": [
+  { "path": "/", "methods": ["GET"], "roles": ["app-guest"] },
+  { "path": "/static", "methods": ["GET"], "roles": ["app-guest"] },
+  { "path": "/api", "methods": ["GET"], "roles": ["app-guest"] }
+]
+```
+
+App admins may do everything there. Buttons that guests may not use stay visible, but give an error.
+Rules see the path and the method, nothing else. They do not help if the app changes things by `GET`, or
+sends every action to one address, as with GraphQL.
 
 Almost all of them need `"pass_cookies": true`. Below a path, look for a setting
 called "base path", "root URL", "sub-path" or "URL prefix". If the app then expects
@@ -216,9 +247,20 @@ such a setting usually does not work below a path. It needs a hostname, and with
 ### Programs that call the app
 
 The login is made for people with a browser. Webhooks, mobile apps and scripts from
-outside get a 401, and central-auth has no API keys and no unprotected paths.
-**Do not weaken the generated NGINX files for them.** Give such an endpoint its own
-port, its own NGINX site on another hostname, and its own check, such as a signature.
+outside get a 401, and central-auth has no API keys. For a path that the app protects
+itself, for example with a signature or a token, or that may be seen by anyone, add a public rule:
+
+```json
+{ "path": "/hooks/github", "methods": ["POST"], "public": true }
+```
+
+- It opens exactly this path. With `/` at the end, `/hooks/`, it opens everything below.
+- The whole internet can call it, so ask the user first, and make sure that the app checks the request.
+- The request carries no user, also not if the visitor is signed in.
+- Changes from web pages on other hostnames still get 403. Programs send no `Origin` header, so they pass.
+- Paths with `;`, `//` or encoded slashes and dots get 403.
+
+**Do not weaken the generated NGINX files.**
 
 Programs on the same server can call `http://127.0.0.1:8770` directly. That goes
 around the login, so they have to send `X-Auth-User` themselves. It also means that
@@ -334,8 +376,18 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    server. Problems, such as an app that does not answer, are shown there too.
    Continue with 4.5 if the app has a new hostname, otherwise with step 5.
 
+   **Or use the command line**, which suits scripts and AI agents. `central-auth print app` shows an example of
+   the file. It has the fields of the table below, and `extra_roles` with a `name` and `description` each:
+
+   ```sh
+   sudo -u central-auth central-auth app apply - --dry-run < app.json    # shows the changes
+   sudo -u central-auth central-auth app apply - < app.json
+   ```
+
+   Such an app also appears in the dashboard and can be changed in both places.
+
    **Or write it into the config file**, to `apps` in `/etc/central-auth/config.json`.
-   Use one way or the other for an app. The dashboard cannot change apps from the file:
+   Use this or the other two for an app. The dashboard and the commands cannot change apps from the file:
 
    ```json
    {
@@ -366,9 +418,25 @@ only for the config file, makes all apps unavailable for a moment, but keeps peo
    | `keep_path` | Only with `path`. `true` leaves the path in the requests the app receives |
    | `upstream` | `http://`, a loopback IP and a port, with no path |
    | `pass_cookies` | `true` if the app uses cookies of its own. By default it gets none. It never gets the login cookies |
+   | `user_header`, `roles_header`, `role_names` | For ready-made apps: send the user and the roles under other names too. See "Ready-made apps" |
+   | `deny_unlisted` | `true` opens paths without a rule only to admins of the app. Then a rule for `/` stands for the home page only, and `/reports` covers `/reports/...` but not `/reports-old` |
    | `rules` | Optional. Requests below the rule's `path` need one of `roles`, `app-admin`, `app-guest`, `super-admin` or extra roles of this app. For an admin part write `app-admin`. Super admins always pass, and app admins unless only `super-admin` is named. The dashboard accepts an extra role here only after it was created. Write it as the app sees it without its own path: `/settings`, not `/reports/settings`. For broad sections; check sensitive actions in the app too |
    | `max_body_mb` | Largest upload in megabytes. Defaults to 100 |
    | `upstream_host` | `Host` header sent to the app. Defaults to the public hostname or IP address. Set it only if the app insists on another, such as `127.0.0.1` |
+
+   A rule can have `methods`, such as `["GET"]`, and then counts only for those. `GET` includes `HEAD`. Or it has
+   `"public": true` in place of `roles`. The longest path with a rule for the method decides.
+   With `/` at the end, a rule covers only what is below. In the dashboard a rule is
+   one line, with `PUBLIC` in capitals for a public one:
+
+   ```text
+   /settings app-admin
+   POST,PUT,PATCH,DELETE /reports report-editor
+   POST /hooks/github PUBLIC
+   ```
+
+   To let some people only read, write one rule for `GET` and one without methods, `GET /reports app-guest` and
+   `/reports app-admin`. Then no method is forgotten.
 
    Unknown fields are rejected.
 
@@ -410,6 +478,8 @@ person in one app:
 - **App admin**: admin in this app. Also lets existing users into it as app guests, removes them, and manages the extra roles. They cannot create accounts, appoint other admins, or see other apps.
 - **Extra roles** of this app: create them on its page, tab "Roles". Then tick them next to app guest or app admin.
 
+On the command line: `sudo -u central-auth central-auth access set lina reports app-guest,report-reader`.
+
 An app admin does this from the start page, "People and roles" next to the app.
 
 People need an account first. A super admin creates it, as a guest who opens no app until added to one.
@@ -429,7 +499,7 @@ Changes count from the next request on.
 | No styles or images, or links lead to "Page not found" | The app is below a path and does not use it. See "Apps below a path" |
 | 502 | The app is not running, or listens on another port. For another machine, check `systemctl status reports-tunnel` |
 | "No access" | The user was not added to this app |
-| 403 on some pages only | A path rule, the app's own role check, or a request from another hostname |
+| 403 on some pages only | A path rule, `deny_unlisted`, the app's own role check, or a request from another hostname |
 | Users lose their settings, or forms fail with a CSRF error | The app needs `"pass_cookies": true` |
 | The app builds wrong links or refuses the hostname | Check `upstream_host`. The public address is in `X-Forwarded-Host` and `X-Forwarded-Proto` |
 | 413 | Upload larger than `max_body_mb` |

@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -60,7 +61,8 @@ func (s *Server) adminApps(w http.ResponseWriter, r *http.Request, sess *store.S
 // appForm holds the fields as the admin typed them.
 type appForm struct {
 	Name, Key, Path, Host, Local, MaxBodyMB, UpstreamHost, Rules string
-	PassCookies, KeepPath                                        bool
+	UserHeader, RolesHeader, RoleNames                           string
+	PassCookies, KeepPath, DenyUnlisted                          bool
 }
 
 func readForm(r *http.Request) appForm {
@@ -71,29 +73,21 @@ func readForm(r *http.Request) appForm {
 	}
 	return appForm{Name: v("name"), Key: v("key"), Path: path, Host: strings.ToLower(v("host")), Local: v("local"),
 		MaxBodyMB: v("max_body_mb"), UpstreamHost: strings.ToLower(v("upstream_host")),
+		UserHeader: v("user_header"), RolesHeader: v("roles_header"), RoleNames: v("role_names"), DenyUnlisted: v("deny_unlisted") != "",
 		Rules: v("rules"), PassCookies: v("pass_cookies") != "", KeepPath: v("keep_path") != ""}
 }
 
 func formOf(a config.App) appForm {
 	f := appForm{Name: a.Name, Key: a.Key, Path: a.Path, Host: a.Host, Local: a.Upstream, MaxBodyMB: strconv.Itoa(a.MaxBodyMB),
-		UpstreamHost: a.UpstreamHost, PassCookies: a.PassCookies, KeepPath: a.KeepPath}
+		UpstreamHost: a.UpstreamHost, PassCookies: a.PassCookies, KeepPath: a.KeepPath,
+		UserHeader: a.UserHeader, RolesHeader: a.RolesHeader, DenyUnlisted: a.DenyUnlisted}
 	for _, rule := range a.Rules {
-		f.Rules += rule.Path + " " + strings.Join(rule.Roles, ",") + "\n"
+		f.Rules += rule.String() + "\n"
+	}
+	for _, role := range slices.Sorted(maps.Keys(a.RoleNames)) {
+		f.RoleNames += role + " " + a.RoleNames[role] + "\n"
 	}
 	return f
-}
-
-// upstream turns what people type into the address NGINX uses: "8765",
-// "localhost:8765" and "http://localhost:8765/" all mean the same.
-func upstream(local string) string {
-	local = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(local), "http://"), "/")
-	if _, err := strconv.Atoi(local); err == nil {
-		local = "127.0.0.1:" + local
-	}
-	if port, ok := strings.CutPrefix(local, "localhost:"); ok {
-		local = "127.0.0.1:" + port
-	}
-	return "http://" + local
 }
 
 // slug makes "Sales Reports" into "sales-reports", for the key and the path.
@@ -112,7 +106,7 @@ func (f appForm) app() (config.App, error) {
 		f.Path = "/" + f.Key
 	}
 	a := config.App{Key: f.Key, Name: f.Name, Host: f.Host, Path: f.Path, KeepPath: f.KeepPath, PassCookies: f.PassCookies,
-		UpstreamHost: f.UpstreamHost, Upstream: upstream(f.Local), Managed: true}
+		UserHeader: f.UserHeader, RolesHeader: f.RolesHeader, DenyUnlisted: f.DenyUnlisted, UpstreamHost: f.UpstreamHost, Upstream: config.Upstream(f.Local), Managed: true}
 	var errs []error
 	if u, err := url.Parse(a.Upstream); err != nil || !validPort(u.Port()) {
 		errs = append(errs, errors.New("local address: must name a port of this server, such as http://localhost:8765"))
@@ -120,11 +114,8 @@ func (f appForm) app() (config.App, error) {
 	if f.Key == "" {
 		errs = append(errs, errors.New("name: must contain a letter from a to z or a digit, or set the key yourself"))
 	}
-	if f.Key == "new" {
-		errs = append(errs, errors.New(`key: "new" is reserved`))
-	}
-	if strings.ContainsFunc(f.Name, func(c rune) bool { return c < ' ' }) || len(f.Name) > 200 {
-		errs = append(errs, errors.New("name: must be one short line"))
+	if err := a.CheckName(); err != nil {
+		errs = append(errs, err)
 	}
 	if f.MaxBodyMB != "" {
 		n, err := strconv.Atoi(f.MaxBodyMB)
@@ -135,29 +126,32 @@ func (f appForm) app() (config.App, error) {
 	}
 	for line := range strings.Lines(f.Rules) {
 		if line = strings.TrimSpace(line); line != "" {
-			path, roles, _ := strings.Cut(line, " ")
-			a.Rules = append(a.Rules, config.Rule{Path: path, Roles: strings.FieldsFunc(roles, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' })})
+			a.Rules = append(a.Rules, config.ParseRule(line))
+		}
+	}
+	for line := range strings.Lines(f.RoleNames) {
+		if line = strings.TrimSpace(line); line != "" {
+			role, name, _ := strings.Cut(line, " ")
+			if a.RoleNames == nil {
+				a.RoleNames = map[string]string{}
+			}
+			if a.RoleNames[role] != "" {
+				errs = append(errs, fmt.Errorf("role names: %q is there twice", role))
+			}
+			a.RoleNames[role] = strings.TrimSpace(name)
 		}
 	}
 	return a, errors.Join(errs...)
 }
 
-// checkRules refuses rules with roles that do not exist in the app.
+// checkRules refuses rules and role names with roles that do not exist in the app.
 func (s *Server) checkRules(a config.App) (invalid, err error) {
 	extras, err := s.st.ExtraRoles(a.Key)
-	known := []string{store.AppAdmin, store.AppGuest, store.SuperAdmin}
+	var names []string
 	for _, role := range extras {
-		known = append(known, role.Name)
+		names = append(names, role.Name)
 	}
-	var errs []error
-	for _, rule := range a.Rules {
-		for _, role := range rule.Roles {
-			if !slices.Contains(known, role) {
-				errs = append(errs, fmt.Errorf("rules: this app has no role %q, only %s", role, strings.Join(known, ", ")))
-			}
-		}
-	}
-	return errors.Join(errs...), err
+	return a.CheckRoles(names), err
 }
 
 func validPort(p string) bool {
@@ -199,6 +193,30 @@ func (s *Server) adminApp(w http.ResponseWriter, r *http.Request, sess *store.Se
 	s.appPage(w, r, sess, http.StatusOK, a, formOf(*a), "")
 }
 
+// lockApps lets one request or command at a time change the apps, and picks up
+// what others have changed. The caller must unlock.
+func (s *Server) lockApps() (unlock func(), err error) {
+	s.edit.Lock()
+	now, release, err := s.cfg().LockApps()
+	if err != nil {
+		s.edit.Unlock()
+		return nil, err
+	}
+	s.conf.Store(now)
+	return func() { release(); s.edit.Unlock() }, nil
+}
+
+// Reload uses the apps that a command has saved, if there are any new ones.
+func (s *Server) Reload() error {
+	s.edit.Lock()
+	defer s.edit.Unlock()
+	now, err := s.cfg().Reread()
+	if err == nil {
+		s.conf.Store(now)
+	}
+	return err
+}
+
 // saveApps validates and stores a new list of apps, then uses it.
 func (s *Server) saveApps(apps []config.App) (invalid, err error) {
 	next, invalid := s.cfg().WithManaged(apps)
@@ -228,8 +246,12 @@ func readable(err error) string {
 }
 
 func (s *Server) adminSaveApp(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	s.edit.Lock()
-	defer s.edit.Unlock()
+	unlock, err := s.lockApps()
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	defer unlock()
 	f, event := readForm(r), "app_added"
 	var old *config.App
 	if key := r.PathValue("key"); key != "" {
@@ -240,7 +262,6 @@ func (s *Server) adminSaveApp(w http.ResponseWriter, r *http.Request, sess *stor
 		f.Key, event = key, "app_changed"
 	}
 	a, invalid := f.app()
-	var err error
 	if invalid == nil {
 		invalid, err = s.checkRules(a)
 	}
@@ -261,13 +282,21 @@ func (s *Server) adminSaveApp(w http.ResponseWriter, r *http.Request, sess *stor
 		s.appPage(w, r, sess, http.StatusUnprocessableEntity, old, f, readable(invalid))
 		return
 	}
-	s.audit(r, sess.User.Username, event, a.Key, s.cfg().AppURL(a)+" -> "+a.Upstream)
+	detail := s.cfg().AppURL(a) + " -> " + a.Upstream
+	for _, rule := range a.PublicRules() {
+		detail += ", " + rule.String()
+	}
+	s.audit(r, sess.User.Username, event, a.Key, detail)
 	redirect(w, r, "/admin/apps/"+a.Key+"?ok=app")
 }
 
 func (s *Server) adminRemoveApp(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	s.edit.Lock()
-	defer s.edit.Unlock()
+	unlock, err := s.lockApps()
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	defer unlock()
 	key := r.PathValue("key")
 	if s.managed(key) == nil {
 		s.problem(w, r, sess, store.ErrNotFound)
@@ -284,8 +313,12 @@ func (s *Server) adminRemoveApp(w http.ResponseWriter, r *http.Request, sess *st
 
 // adminApply writes the same apps again, which makes systemd run "apply".
 func (s *Server) adminApply(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	s.edit.Lock()
-	defer s.edit.Unlock()
+	unlock, err := s.lockApps()
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	defer unlock()
 	if invalid, err := s.saveApps(s.cfg().Managed()); err != nil || invalid != nil {
 		s.internal(w, r, errors.Join(err, invalid))
 		return

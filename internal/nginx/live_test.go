@@ -67,8 +67,12 @@ func (l *live) send(addr string, hdr ...string) *http.Response {
 	l.t.Helper()
 	r, _ := http.NewRequest("GET", "https://"+addr, nil)
 	for i := 0; i < len(hdr); i += 2 {
-		if hdr[i] == "Host" {
+		switch hdr[i] {
+		case "Host":
 			r.Host = hdr[i+1]
+		case "Method":
+			r.Method = hdr[i+1]
+			continue
 		}
 		r.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -128,8 +132,9 @@ func start(t *testing.T, authHost string, apps func(upstream string) []config.Ap
 			w.Header().Set("Clear-Site-Data", "*")
 			w.Header().Set("Service-Worker-Allowed", "/")
 		default:
-			fmt.Fprintf(w, "path=%s prefix=%s user=%s roles=%s cookie=%s upgrade=%s;", r.URL.Path, r.Header.Get("X-Forwarded-Prefix"), r.Header.Get("X-Auth-User"),
-				r.Header.Get("X-Auth-App-Roles"), r.Header.Get("Cookie"), r.Header.Get("Upgrade"))
+			fmt.Fprintf(w, "path=%s prefix=%s user=%s roles=%s cookie=%s upgrade=%s; remote=%s groups=%s email=%s override=%s;", r.URL.Path, r.Header.Get("X-Forwarded-Prefix"), r.Header.Get("X-Auth-User"),
+				r.Header.Get("X-Auth-App-Roles"), r.Header.Get("Cookie"), r.Header.Get("Upgrade"),
+				r.Header.Get("Remote-User"), r.Header.Get("Remote-Groups"), r.Header.Get("Remote-Email"), r.Header.Get("X-HTTP-Method-Override"))
 		}
 	}))
 	t.Cleanup(app.Close)
@@ -350,4 +355,93 @@ func TestLiveIP(t *testing.T) {
 			t.Errorf("%s with the service broken: got %d, want 500", path, res.StatusCode)
 		}
 	}
+}
+
+// TestLiveRules has ready-made apps: own header names, public paths, methods.
+func TestLiveRules(t *testing.T) {
+	const ip = "203.0.113.10"
+	guest, admin := []string{"app-guest"}, []string{"app-admin"}
+	var apps []config.App
+	l := start(t, ip, func(upstream string) []config.App {
+		names := config.App{UserHeader: "Remote-User", RolesHeader: "Remote-Groups", RoleNames: map[string]string{"app-guest": "Viewer of all"}}
+		one := names
+		one.Key, one.Path, one.Upstream, one.DenyUnlisted = "one", "/one", upstream, true
+		one.Rules = []config.Rule{{Path: "/", Roles: guest}, {Path: "/api", Methods: []string{"GET"}, Roles: guest}, {Path: "/health", Public: true}}
+		two := names
+		two.Key, two.Path, two.Upstream, two.KeepPath, two.DenyUnlisted = "two", "/two", upstream, true, true
+		two.Rules = one.Rules
+		own := config.App{Key: "own", Host: "own.example.com", Upstream: upstream, PassCookies: true, Rules: []config.Rule{
+			{Path: "/admin", Roles: admin}, {Path: "/hooks/", Public: true}, {Path: "/admin/hook", Methods: []string{"POST"}, Public: true}}}
+		apps = []config.App{one, two, own, {Key: "three", Path: "/three", Upstream: upstream, KeepPath: true, DenyUnlisted: true}}
+		return apps
+	})
+	u, err := l.st.UserByName("lina")
+	l.must(err)
+	l.guest(u.ID, "one", "two", "own", "three")
+	in, own := "__Host-ca_session="+l.token, l.cookie("own")
+	forged := []string{"X-Auth-User", "admin", "X-Auth-App-Roles", "app-admin", "Remote-User", "admin", "Remote-Groups", "Admin", "Remote-Email", "a@b"}
+	const nobody = "user= roles= cookie= upgrade=; remote= groups= email= override=;"
+
+	l.check([]request{
+		{"own names", ip + "/one/", append([]string{"Cookie", in}, forged...), 200, "user=lina roles=app-guest cookie= upgrade=; remote=lina groups=Viewer of all email= override=;"},
+		{"home, kept path", ip + "/two/", []string{"Cookie", in}, 200, "path=/two/ "},
+		{"home, kept path, no slash", ip + "/two", []string{"Cookie", in}, 200, "path=/two "},
+		{"home without a rule", ip + "/three/", []string{"Cookie", in}, 403, ""},
+		{"home without a rule, no slash", ip + "/three", []string{"Cookie", in}, 403, ""},
+		{"listed", ip + "/one/api", []string{"Cookie", in, "X-HTTP-Method-Override", "DELETE"}, 200, "path=/api prefix=/one user=lina"},
+		{"override removed", ip + "/one/api/x", []string{"Cookie", in, "X-HTTP-Method-Override", "DELETE"}, 200, "override=;"},
+		{"HEAD", ip + "/one/api/x", []string{"Method", "HEAD", "Cookie", in}, 200, ""},
+		{"other method", ip + "/one/api/x", []string{"Method", "DELETE", "Cookie", in}, 403, ""},
+		{"unlisted", ip + "/one/other", []string{"Cookie", in}, 403, ""},
+		{"unlisted, similar name", ip + "/one/api-keys", []string{"Cookie", in}, 403, ""},
+		{"unlisted, no session", ip + "/one/other", nil, 401, ""},
+		{"public", ip + "/one/health", forged, 200, "path=/health prefix=/one " + nobody},
+		{"public, signed in", ip + "/one/health", []string{"Cookie", in}, 200, nobody},
+		{"public, below it", ip + "/one/health/x", nil, 401, ""},
+		{"public, similar name", ip + "/one/healthy", nil, 401, ""},
+
+		{"public folder", "own.example.com/hooks/a%20b?x=//y;z", append([]string{"Method", "POST"}, forged...), 200, "path=/hooks/a b prefix= user= roles= "},
+		{"public folder, app cookies only", "own.example.com/hooks/a", []string{"Cookie", own + "; a=1"}, 200, "user= roles= cookie=a=1 "},
+		{"public folder, foreign page", "own.example.com/hooks/a", []string{"Method", "POST", "Origin", "https://evil.example"}, 403, ""},
+		{"public folder, way out", "own.example.com/hooks/../admin", nil, 401, ""},
+		{"public folder, encoded way out", "own.example.com/hooks/%2e%2e/admin", nil, 401, ""},
+		{"public folder, encoded slash", "own.example.com/hooks/..%2fadmin", nil, 401, ""},
+		{"public folder, encoded twice", "own.example.com/hooks/%252e%252e%252fadmin", nil, 403, ""},
+		{"public folder, parameters", "own.example.com/hooks/..;/admin", nil, 403, ""},
+		{"public folder, backslash", "own.example.com/hooks/..%5cadmin", nil, 403, ""},
+		{"public folder, way in", "own.example.com/admin/../hooks/a", nil, 403, ""},
+		{"public method", "own.example.com/admin/hook", []string{"Method", "POST"}, 200, "path=/admin/hook "},
+		{"other method of it", "own.example.com/admin/hook", nil, 401, ""},
+		{"other method of it, guest", "own.example.com/admin/hook", []string{"Cookie", own}, 403, ""},
+		{"not public", "own.example.com/", nil, 401, ""},
+	})
+
+	// "app routes" must say the same as NGINX, for a guest and for a stranger.
+	for _, c := range []struct {
+		base, cookie string
+		app          config.App
+	}{{ip + "/one", in, apps[0]}, {"own.example.com", own, apps[2]}} {
+		for _, path := range []string{"/", "/api", "/api/", "/api/x", "/api-keys", "/health", "/health/x", "/healthy", "/other", "/admin", "/admin/hook",
+			"/admin/hook/x", "/administrator", "/hooks", "/hooks/", "/hooks/a/b"} {
+			for _, method := range []string{"GET", "HEAD", "POST", "DELETE"} {
+				guest, stranger := 403, 401
+				switch c.app.Who(method, path) {
+				case config.NeedPublic:
+					guest, stranger = 200, 200
+				case "app-guest":
+					guest = 200
+				}
+				if path == "/hooks" { // NGINX adds the slash
+					continue
+				}
+				l.check([]request{{method + " " + path + ", guest", c.base + path, []string{"Method", method, "Cookie", c.cookie}, guest, ""},
+					{method + " " + path + ", stranger", c.base + path, []string{"Method", method}, stranger, ""}})
+			}
+		}
+	}
+
+	l.must(l.st.SetAppRoles(u.ID, map[string]store.Grant{"one": {Role: store.AppAdmin}}))
+	l.check([]request{
+		{"unlisted, app admin", ip + "/one/other", []string{"Method", "DELETE", "Cookie", in}, 200, "remote=lina groups= email="},
+	})
 }

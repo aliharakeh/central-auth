@@ -1,7 +1,9 @@
 package nginx
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,7 +12,17 @@ import (
 
 // This checks the generated text only. TestLive runs NGINX.
 func TestRender(t *testing.T) {
-	c, err := config.Load("../../deploy/config.example.json")
+	// A copy with its own data folder. The real one may hold apps on a server.
+	dir := t.TempDir()
+	b, err := os.ReadFile("../../deploy/config.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = bytes.ReplaceAll(b, []byte("/var/lib/central-auth"), []byte(filepath.ToSlash(dir)))
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(filepath.Join(dir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

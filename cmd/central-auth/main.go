@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,21 +29,52 @@ const usage = `Usage: central-auth [-config FILE] COMMAND
   serve                run the service
   admin create NAME    create a super admin with a temporary password
   admin recover NAME   re-enable NAME, make it a super admin, reset its password
+
+  Apps, roles and people, as in the dashboard. FILE describes one app as JSON,
+  - reads it from standard input. "print app" shows an example.
+
+  app list             the apps and their addresses (--json)
+  app show KEY         one app as such a FILE
+  app check FILE       check a FILE. Works without a server too
+  app routes APP       who gets in where. APP is a KEY or a FILE that ends in .json
+  app routes APP LIST  the same for a list of requests, one per line, such as
+                       "GET /api/items app-guest". Fails if a result differs
+  app apply FILE       add or change an app and its extra roles. --dry-run only
+                       shows the changes, --allow-public permits new public paths
+  app remove KEY       take an app away. Its people are kept
+  role add KEY NAME [DESCRIPTION]    add an extra role to an app
+  role remove KEY NAME               remove it, also from everyone who has it
+  user list            all accounts (--json)
+  user create NAME     create a guest with a temporary password
+  access list KEY      who can open an app, and their roles in it (--json)
+  access set NAME KEY ROLES          replace someone's roles in an app, such as
+                       app-guest or app-guest,report-editor. "none" removes them
+
   nginx render DIR     write the NGINX files to DIR (does not touch NGINX)
   apply                put the config and the dashboard's apps into NGINX: write
                        the files, test them and reload NGINX (needs root)
   backup FILE          write a consistent copy of the database to a new file,
                        and the dashboard's apps to FILE.apps.json
   doctor               check config, database, permissions and certificate
-  print WHAT           print a built-in file: config, service, renewal-hook,
-                       apply-service or apply-path
+  print WHAT           print a built-in file: config, app, service,
+                       renewal-hook, apply-service or apply-path
   version              print the version
 
 `
 
-// commands maps each command to its number of arguments.
-var commands = map[string]int{"serve": 0, "admin create": 1, "admin recover": 1, "nginx render": 1, "apply": 0,
-	"backup": 1, "doctor": 0, "print": 1, "version": 0}
+// command says how many arguments a command takes, and which flags.
+type command struct {
+	min, max int
+	flags    []string
+}
+
+var commands = map[string]command{"serve": {}, "admin create": {1, 1, nil}, "admin recover": {1, 1, nil}, "nginx render": {1, 1, nil},
+	"apply": {}, "backup": {1, 1, nil}, "doctor": {}, "print": {1, 1, nil}, "version": {},
+	"app list": {0, 0, []string{"json"}}, "app show": {1, 1, nil}, "app check": {1, 1, nil}, "app routes": {1, 2, nil},
+	"app apply": {1, 1, []string{"dry-run", "allow-public"}}, "app remove": {1, 1, nil},
+	"role add": {2, 3, nil}, "role remove": {2, 2, nil},
+	"user list": {0, 0, []string{"json"}}, "user create": {1, 1, nil},
+	"access list": {1, 1, []string{"json"}}, "access set": {3, 3, nil}}
 
 func main() {
 	path := flag.String("config", defaultConfig(), "configuration file")
@@ -64,23 +96,43 @@ func defaultConfig() string {
 	return "/etc/central-auth/config.json"
 }
 
-// parse splits the arguments into a known command and its argument, if any.
-func parse(args []string) (cmd, arg string, err error) {
-	for n := 1; n <= min(len(args), 2); n++ {
-		cmd = strings.Join(args[:n], " ")
-		if want, ok := commands[cmd]; ok && len(args) == n+want {
-			return cmd, strings.Join(args[n:], ""), nil
+// rootInTests is set by tests, which run as root in some containers.
+var rootInTests bool
+
+// parse splits the arguments into a known command, its arguments and its flags,
+// which can be anywhere after the command.
+func parse(all []string) (cmd string, args []string, flags map[string]bool, err error) {
+	flags = map[string]bool{}
+	for _, a := range all {
+		if len(a) > 1 && a[0] == '-' {
+			flags[strings.TrimPrefix(a[1:], "-")] = true
+		} else {
+			args = append(args, a)
 		}
 	}
-	return "", "", errors.New("unknown or incomplete command")
+	for n := 1; n <= min(len(args), 2); n++ {
+		cmd = strings.Join(args[:n], " ")
+		c, ok := commands[cmd]
+		if !ok || len(args) < n+c.min || len(args) > n+c.max {
+			continue
+		}
+		for f := range flags {
+			if !slices.Contains(c.flags, f) {
+				return "", nil, nil, fmt.Errorf("%s has no flag --%s", cmd, f)
+			}
+		}
+		return cmd, args[n:], flags, nil
+	}
+	return "", nil, nil, errors.New("unknown or incomplete command")
 }
 
-func run(path string, args []string) error {
-	cmd, arg, err := parse(args)
+func run(path string, all []string) error {
+	cmd, args, flags, err := parse(all)
 	if err != nil {
 		flag.Usage()
 		return err
 	}
+	arg := strings.Join(args, " ")
 	switch cmd {
 	case "version":
 		fmt.Println("central-auth", version())
@@ -95,6 +147,18 @@ func run(path string, args []string) error {
 		return apply.Run(path, apply.DefaultDirs(path), apply.Exec)
 	}
 	cfg, err := config.Load(path)
+	if cmd == "app check" || cmd == "app routes" && (args[0] == "-" || strings.HasSuffix(args[0], ".json")) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			cfg, err = nil, nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(args) == 2 && args[0] == "-" && args[1] == "-" {
+			return errors.New("only one of the two can come from standard input")
+		}
+		return offline(cfg, cmd, args)
+	}
 	if err != nil {
 		return err
 	}
@@ -105,7 +169,7 @@ func run(path string, args []string) error {
 		return render(cfg, arg)
 	}
 	// Files created by root would lock the service out of its own database.
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 && !rootInTests {
 		return errors.New("do not run this as root; use: sudo -u central-auth central-auth ...")
 	}
 	if cmd == "doctor" {
@@ -127,8 +191,10 @@ func run(path string, args []string) error {
 		return backupApps(cfg, arg+".apps.json")
 	case "doctor":
 		return doctor(cfg, st)
+	case "admin create", "admin recover", "user create":
+		return account(st, cmd, arg)
 	}
-	return admin(st, strings.TrimPrefix(cmd, "admin "), arg)
+	return manage(cfg, st, cmd, args, flags)
 }
 
 func version() string {
@@ -140,10 +206,10 @@ func version() string {
 }
 
 func printFile(name string) error {
-	text, ok := map[string]string{"config": deploy.Config, "service": deploy.Service, "renewal-hook": deploy.RenewalHook,
+	text, ok := map[string]string{"config": deploy.Config, "app": deploy.App, "service": deploy.Service, "renewal-hook": deploy.RenewalHook,
 		"apply-service": deploy.ApplyService, "apply-path": deploy.ApplyPath}[name]
 	if !ok {
-		return fmt.Errorf("no built-in file %q; use config, service, renewal-hook, apply-service or apply-path", name)
+		return fmt.Errorf("no built-in file %q; use config, app, service, renewal-hook, apply-service or apply-path", name)
 	}
 	_, err := fmt.Print(text)
 	return err
@@ -169,7 +235,7 @@ func backupApps(cfg *config.Config, file string) error {
 	return err
 }
 
-func admin(st *store.Store, action, name string) error {
+func account(st *store.Store, cmd, name string) error {
 	const tempFor = 24 * time.Hour
 	plain := password.Temporary()
 	hash, err := password.Hash(context.Background(), plain)
@@ -177,9 +243,12 @@ func admin(st *store.Store, action, name string) error {
 		return err
 	}
 	name = store.NormalizeUsername(name)
-	event := "admin_created"
-	if action == "create" {
-		if _, err := st.CreateUser(name, hash, store.SuperAdmin, tempFor); err != nil {
+	event, role := "admin_created", store.SuperAdmin
+	if cmd == "user create" {
+		event, role = "user_created", store.Guest
+	}
+	if cmd != "admin recover" {
+		if _, err := st.CreateUser(name, hash, role, tempFor); err != nil {
 			return fmt.Errorf("create %s: %w", name, err)
 		}
 	} else {
@@ -194,7 +263,7 @@ func admin(st *store.Store, action, name string) error {
 			return err
 		}
 	}
-	if err := st.Audit("(command line)", event, name, "", ""); err != nil {
+	if err := st.Audit(actor, event, name, "", ""); err != nil {
 		return err
 	}
 	fmt.Printf("Username:           %s\nTemporary password: %s\n\nIt works for 24 hours and must be changed at first sign-in.\n", name, plain)

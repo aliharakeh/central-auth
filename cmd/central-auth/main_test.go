@@ -14,10 +14,12 @@ func TestParse(t *testing.T) {
 	for in, want := range map[string]string{
 		"serve": "serve|", "doctor": "doctor|", "version": "version|", "print config": "print|config",
 		"backup a.db": "backup|a.db", "admin create lina": "admin create|lina", "nginx render out": "nginx render|out",
+		"app apply --dry-run x.json": "app apply|x.json", "app apply - -allow-public": "app apply|-", "role add a b c": "role add|a b c",
+		"app routes a.json l": "app routes|a.json l", "app apply x --yes": "", "app apply": "", "access set a b": "", "app list --dry-run": "",
 		"": "", "serve now": "", "admin": "", "admin create": "", "admin create a b": "", "admin delete a": "", "backup": "", "nope": "",
 	} {
-		cmd, arg, err := parse(strings.Fields(in))
-		got := cmd + "|" + arg
+		cmd, args, _, err := parse(strings.Fields(in))
+		got := cmd + "|" + strings.Join(args, " ")
 		if err != nil {
 			got = ""
 		}
@@ -43,7 +45,7 @@ func TestBuiltInFiles(t *testing.T) {
 	}
 	_, args, ok := strings.Cut(deploy.Service, "ExecStart=/usr/local/bin/central-auth -config /etc/central-auth/config.json ")
 	args, _, _ = strings.Cut(args, "\n")
-	if cmd, _, err := parse(strings.Fields(args)); !ok || err != nil || cmd != "serve" {
+	if cmd, _, _, err := parse(strings.Fields(args)); !ok || err != nil || cmd != "serve" {
 		t.Errorf("the systemd unit does not start the service: %q", args)
 	}
 }

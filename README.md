@@ -23,10 +23,11 @@ and only the people you choose can open it. **Your apps need no login code at al
 | 🗺️ **Everyone's access on one page** | People down, apps across. Click a cell to change it |
 | 🎭 **Simple roles** | Four built-in ones that fit every app, plus your own per app |
 | 🤝 **Share the work** | App admins look after the people in their own app, and nothing else |
-| 🚦 **Rules per path** | Open `/reports` to everyone in the app and keep `/settings` for its admins |
+| 🚦 **Rules per path** | Open `/reports` to everyone in the app, keep `/settings` for its admins, and let a webhook in without a login |
+| 🔌 **Fits ready-made apps** | Sends the user and roles under the names an app expects, so its code stays as it is |
 | 📜 **Sessions and audit log** | See who is signed in, end a session, and look up who changed what |
 | 🧰 **Easy to run** | Built-in backup, a `doctor` command that checks the setup, and guides for every step |
-| 🤖 **Ready for AI agents** | Comes with skills, so Claude Code can set up the server or connect an app for you |
+| 🤖 **Ready for AI agents** | Hand Claude Code the folder of an app: it reads the routes, proposes who may use them, and adds the app from the command line |
 
 ## Security you don't have to build
 
@@ -96,6 +97,22 @@ cp -r .claude/skills/central-auth-connect-app ../your-app/.claude/skills/
 Then ask Claude Code there to "put this app behind central-auth". For other
 agents, mention the file in the app's `AGENTS.md`.
 
+### Let an AI agent add an app
+
+Open this repository in Claude Code, or in [OpenCode](https://opencode.ai), which finds the same skills, and say: "add the app in ../your-app to central-auth". It finds the
+app's routes, writes them down with who may use each, and shows you the changes before it applies them. The same commands work by hand:
+
+```sh
+central-auth print app > app.json              # an example to start from
+central-auth app check app.json                # is it valid?
+central-auth app routes app.json               # who gets in where?
+central-auth app apply app.json --dry-run      # what would change?
+central-auth app apply app.json
+central-auth access set lina reports app-guest
+```
+
+A new path without a login is refused unless you allow it with `--allow-public`.
+
 Apps receive these headers and can trust them, because NGINX overwrites
 anything the browser sends under the same names:
 
@@ -119,6 +136,7 @@ Link to `/.auth/logout` on the address of the app to offer sign-out.
 | Try it on my computer | [Below](#try-it-in-a-minute) |
 | Set up the service on a server | [Setup guide](docs/install.md) |
 | Put an app behind the login | [App guide](.claude/skills/central-auth-connect-app/SKILL.md) |
+| Add an app and manage routes, roles and people from the command line, or let an AI agent do it | [Command guide](.claude/skills/central-auth-manage/SKILL.md) |
 | Back up, upgrade or fix a server | [Operations guide](.claude/skills/central-auth-operate/SKILL.md) |
 | Know how it is protected | [Security design and limits](docs/security.md) |
 | Work on this code | [AGENTS.md](AGENTS.md) and [Develop](#develop) |

@@ -5,8 +5,8 @@ description: Configure, back up, restore, upgrade or troubleshoot a running cent
 
 # Operate central-auth on a server
 
-For a first installation use the `central-auth-setup` skill, and to add an app
-use `central-auth-connect-app`.
+For a first installation use the `central-auth-setup` skill, and to add an app or change its
+routes, roles or people use `central-auth-manage`.
 
 ## Rules
 
@@ -25,22 +25,24 @@ use `central-auth-connect-app`.
 | `central-auth nginx render DIR` | Writes the two NGINX files. Does not touch NGINX |
 | `central-auth apply` | As root: writes the NGINX files, tests them and reloads NGINX. If NGINX refuses, it puts the old files back |
 | `central-auth backup FILE` | Copies the database safely while the service runs, and the dashboard's apps to `FILE.apps.json`. Refuses to overwrite |
-| `central-auth print WHAT` | Prints a built-in file: `config`, `service`, `renewal-hook`, `apply-service` or `apply-path` |
+| `central-auth print WHAT` | Prints a built-in file: `config`, `service`, `renewal-hook`, `apply-service` or `apply-path`, or `app`, an example of an app |
 | `central-auth version` | Prints the version |
 | `central-auth doctor` | Checks config, database, permissions, sockets, exposed apps and certificate. Exits 1 on problems |
+| `central-auth app`, `role`, `user`, `access` | Manage apps, their extra roles, accounts and who can open what. See `central-auth-manage` |
 
 `-config FILE` goes before the command. The default is
-`/etc/central-auth/config.json`. Everything else about users, roles and
-sessions is done in the dashboard at `https://AUTH_HOST/admin`.
+`/etc/central-auth/config.json`. Sessions, password resets and
+the rest are in the dashboard at `https://AUTH_HOST/admin`.
 
 ## Apps from the dashboard
 
-The dashboard saves its apps in `/var/lib/central-auth/apps.json`. The service uses
-them at once. NGINX learns of them through `central-auth-apply.path`, which starts
+The dashboard and `central-auth app` save apps in `/var/lib/central-auth/apps.json`. The service uses
+them within a second. NGINX learns of them through `central-auth-apply.path`, which starts
 `central-auth apply` as root. The result is on the Apps page and in
 `/var/lib/central-auth-apply/status.json`. Apps in `config.json` still work, but can only be
-changed there. To move one into the dashboard, delete its entry, apply, and add it
-again with the same key. The roles in it stay.
+changed there. To move one, save it with
+`central-auth app show KEY > app.json`, delete its entry, apply, restart, and add it with `central-auth app apply app.json`.
+It cannot be opened in between. The roles in it stay.
 
 ## Apply a config change
 
@@ -83,6 +85,9 @@ Then replace old names in path rules, in `config.json` and on each app's "Settin
 names an old role is open to admins only. Apps must check the new names too. Upgrade this service
 before the apps.
 
+Older versions refuse `user_header`, `roles_header`, `role_names`, `deny_unlisted`, and `methods` or `public` in rules,
+and do not start. Before going back, remove them from all apps, in the dashboard and in `config.json`.
+
 Compare `central-auth print service` with the installed systemd unit, because it can change between versions.
 
 ## Troubleshoot
@@ -101,7 +106,7 @@ sudo tail -n 50 /var/log/nginx/error.log /var/log/nginx/central-auth.log
 | An app added in the dashboard gives "Page not found" | NGINX does not know it yet. `systemctl status central-auth-apply.path`, `sudo journalctl -u central-auth-apply -n 20`, or run `sudo central-auth apply` |
 | 502 after login | The app itself is not running on its `upstream` port. If it runs on another machine, its tunnel service is down: `systemctl status KEY-tunnel` |
 | "No access" after login | The user is a guest who was not added to that app. A role in another app does not count |
-| 403 on some pages | A path rule, or a request from another origin |
+| 403 on some pages | A path rule, `deny_unlisted`, or a request from another origin |
 | "Sign-in expired" | The login took over 30 seconds to return, or cookies are blocked. Open the app again |
 | No answer at all, or "empty reply" | The address in the browser is not `auth_host` or an app's `host` |
 | Certificate for an IP address has expired | It lasts about six days. Check `sudo certbot renew --dry-run`, and that certbot is 5.4 or newer |
